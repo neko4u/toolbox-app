@@ -1,8 +1,10 @@
 package com.neko4u.toolbox.ui.memo
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,39 +28,53 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.neko4u.toolbox.ToolboxApplication
 import com.neko4u.toolbox.data.db.CategoryEntity
 import com.neko4u.toolbox.data.db.MemoEntity
+import com.neko4u.toolbox.reminder.ReminderScheduler
+import com.neko4u.toolbox.ui.components.LocalToast
 import com.neko4u.toolbox.ui.components.SelectChip
+import com.neko4u.toolbox.ui.components.ToastType
 import com.neko4u.toolbox.ui.components.parseHexColor
 import com.neko4u.toolbox.ui.rememberRepository
 import com.neko4u.toolbox.ui.theme.ToolboxColors
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MemoListScreen(
     onBack: () -> Unit,
@@ -75,6 +91,11 @@ fun MemoListScreen(
     val memos by repo.observeMemos().collectAsStateWithLifecycle(initialValue = emptyList())
     val memoTagNames by repo.observeMemoTagNames().collectAsStateWithLifecycle(initialValue = emptyList())
     var selectedCategory by remember { mutableStateOf<Long?>(null) }
+    val toast = LocalToast.current
+    val app = LocalContext.current.applicationContext as ToolboxApplication
+    val scope = rememberCoroutineScope()
+    var menuMemo by remember { mutableStateOf<MemoEntity?>(null) }
+    var deleteTarget by remember { mutableStateOf<MemoEntity?>(null) }
 
     val shown = if (selectedCategory == null) memos else memos.filter { it.categoryId == selectedCategory }
     val categoryById = categories.associateBy { it.id }
@@ -138,7 +159,6 @@ fun MemoListScreen(
                     SelectChip(
                         label = c.name,
                         selected = selectedCategory == c.id,
-                        dotColor = parseHexColor(c.colorHex),
                         onClick = {
                             selectedCategory = if (selectedCategory == c.id) null else c.id
                         },
@@ -166,6 +186,7 @@ fun MemoListScreen(
                                 category = memo.categoryId?.let { categoryById[it] },
                                 tags = tagsByMemo[memo.id].orEmpty(),
                                 onClick = { onOpenMemo(memo.id) },
+                                onLongClick = { menuMemo = memo },
                             )
                         }
                     }
@@ -184,6 +205,92 @@ fun MemoListScreen(
         ) {
             Icon(imageVector = Icons.Filled.Add, contentDescription = "新建备忘")
         }
+    }
+
+    // 长按备忘卡片：弹出「编辑 / 删除」子菜单
+    menuMemo?.let { memo ->
+        ModalBottomSheet(
+            onDismissRequest = { menuMemo = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = ToolboxColors.BgPrimary,
+            shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            ) {
+                Text(
+                    text = memo.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = ToolboxColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(8.dp))
+                HorizontalDivider(color = ToolboxColors.BorderSoft)
+                Spacer(Modifier.height(6.dp))
+                TextButton(
+                    onClick = {
+                        menuMemo = null
+                        onOpenMemo(memo.id)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("编辑", color = ToolboxColors.TextPrimary, fontSize = 15.sp)
+                }
+                TextButton(
+                    onClick = {
+                        menuMemo = null
+                        deleteTarget = memo
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("删除", color = ToolboxColors.Danger, fontSize = 15.sp)
+                }
+            }
+        }
+    }
+
+    // 删除二次确认
+    deleteTarget?.let { memo ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            containerColor = ToolboxColors.BgPrimary,
+            shape = RoundedCornerShape(14.dp),
+            title = { Text("删除这条备忘？", color = ToolboxColors.TextPrimary) },
+            text = {
+                Text(
+                    "「${memo.title}」删除后不会再出现在列表里，也无法恢复。",
+                    color = ToolboxColors.TextSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deleteTarget = null
+                        scope.launch {
+                            runCatching {
+                                repo.deleteMemo(memo.id)
+                                ReminderScheduler.cancel(app.applicationContext, memo.id)
+                            }
+                                .onSuccess {
+                                    toast.show("已删除", ToastType.SUCCESS)
+                                    app.syncManager.pushQuietly()
+                                }
+                                .onFailure { toast.show("删除失败：${it.message ?: "未知错误"}", ToastType.ERROR) }
+                        }
+                    },
+                ) {
+                    Text("删除", color = ToolboxColors.Danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) {
+                    Text("取消", color = ToolboxColors.TextSecondary)
+                }
+            },
+        )
     }
 }
 
@@ -225,17 +332,19 @@ private fun EmptyMemoState(hasFilter: Boolean) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MemoCard(
     memo: MemoEntity,
     category: CategoryEntity?,
     tags: List<String>,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = ToolboxColors.BgPrimary),
         border = BorderStroke(1.dp, ToolboxColors.BorderSoft),

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.AlarmClock
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -42,6 +43,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
@@ -70,7 +72,6 @@ import com.neko4u.toolbox.reminder.ReminderScheduler
 import com.neko4u.toolbox.ui.components.LocalToast
 import com.neko4u.toolbox.ui.components.SelectChip
 import com.neko4u.toolbox.ui.components.ToastType
-import com.neko4u.toolbox.ui.components.parseHexColor
 import com.neko4u.toolbox.ui.rememberRepository
 import com.neko4u.toolbox.ui.theme.ToolboxColors
 import kotlinx.coroutines.launch
@@ -108,6 +109,9 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
     var remindTime by remember { mutableStateOf(LocalTime.now().plusHours(1).withMinute(0)) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showExactDialog by remember { mutableStateOf(false) }
+    var showRecognize by remember { mutableStateOf(false) }
+    // 本次编辑里已经点过「同步到系统闹钟」的那组（时间|标题）；改时间/标题后会重新允许同步，避免重复点把同一条闹钟建两遍
+    var clockSyncedKey by remember { mutableStateOf<String?>(null) }
 
     val isEditing = existing != null
 
@@ -264,6 +268,25 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
         ).show()
     }
 
+    /** 把当前「精确时间」复制到系统时钟：打开时钟的新建闹钟界面并预填（部分 ROM 会直接建好闹钟并打开列表）。 */
+    fun syncToSystemClock() {
+        val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+            putExtra(AlarmClock.EXTRA_HOUR, remindTime.hour)
+            putExtra(AlarmClock.EXTRA_MINUTES, remindTime.minute)
+            putExtra(AlarmClock.EXTRA_MESSAGE, title.trim().ifBlank { "小工具盒提醒" })
+            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+        }
+        val key = "${remindTime.hour}:${remindTime.minute}|${title.trim()}"
+        runCatching {
+            context.startActivity(intent)
+        }.onSuccess {
+            clockSyncedKey = key
+            toast.show("已同步到系统时钟 ${String.format("%02d:%02d", remindTime.hour, remindTime.minute)}", ToastType.SUCCESS)
+        }.onFailure {
+            toast.show("没找到系统时钟应用，无法同步闹钟", ToastType.ERROR)
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -290,6 +313,9 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
                     color = ToolboxColors.TextPrimary,
                 )
                 Spacer(Modifier.weight(1f))
+                TextButton(onClick = { showRecognize = true }) {
+                    Text(text = "快速识别", color = ToolboxColors.Accent, fontSize = 14.sp)
+                }
                 if (isEditing) {
                     TextButton(onClick = { showDeleteConfirm = true }) {
                         Text(text = "删除", color = ToolboxColors.Danger, fontSize = 14.sp)
@@ -339,7 +365,6 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
                             SelectChip(
                                 label = c.name,
                                 selected = categoryId == c.id,
-                                dotColor = parseHexColor(c.colorHex),
                                 onClick = { categoryId = if (categoryId == c.id) null else c.id },
                             )
                         }
@@ -414,21 +439,15 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.padding(top = 4.dp),
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "全天",
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            color = ToolboxColors.TextPrimary,
-                                        )
-                                        Text(
-                                            text = "只记到日期，不提醒具体时刻",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = ToolboxColors.TextMuted,
-                                        )
-                                    }
+                                    Text(
+                                        text = "精确时间",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = ToolboxColors.TextPrimary,
+                                        modifier = Modifier.weight(1f),
+                                    )
                                     Switch(
-                                        checked = allDay,
-                                        onCheckedChange = { allDay = it },
+                                        checked = !allDay,
+                                        onCheckedChange = { allDay = !it },
                                         colors = accentSwitchColors(),
                                     )
                                 }
@@ -483,22 +502,78 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
-                    Button(
-                        onClick = { requestSave() },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = ToolboxColors.Accent,
-                            contentColor = Color.White,
-                        ),
-                    ) {
-                        Text(text = "保存", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    Column {
+                        // 只有「设置提醒 + 精确时间」都打开时，才允许把这条提醒同步到系统时钟
+                        if (remindEnabled && !allDay) {
+                            val clockKey = "${remindTime.hour}:${remindTime.minute}|${title.trim()}"
+                            val alreadySynced = clockSyncedKey == clockKey
+                            OutlinedButton(
+                                onClick = { syncToSystemClock() },
+                                enabled = !alreadySynced,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(46.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, ToolboxColors.AccentLine),
+                            ) {
+                                Text(
+                                    text = if (alreadySynced) {
+                                        "已同步到系统时钟 ${String.format("%02d:%02d", remindTime.hour, remindTime.minute)}"
+                                    } else {
+                                        "同步到系统闹钟"
+                                    },
+                                    color = if (alreadySynced) ToolboxColors.TextMuted else ToolboxColors.Accent,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                            Spacer(Modifier.height(10.dp))
+                        }
+                        Button(
+                            onClick = { requestSave() },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ToolboxColors.Accent,
+                                contentColor = Color.White,
+                            ),
+                        ) {
+                            Text(text = "保存", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (showRecognize) {
+        QuickRecognizeDialog(
+            onDismiss = { showRecognize = false },
+            onRecognized = { parsed ->
+                if (parsed.title.isNotBlank()) title = parsed.title
+                if (parsed.content.isNotBlank()) content = parsed.content
+                val ms = parsed.remindAt
+                if (ms != null) {
+                    remindEnabled = true
+                    allDay = parsed.allDay
+                    val dt = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), ZoneId.systemDefault())
+                    remindDate = dt.toLocalDate()
+                    remindTime = dt.toLocalTime()
+                } else {
+                    toast.show("没识别出提醒时间，已填入标题，请手动设置提醒时间", ToastType.INFO)
+                }
+                parsed.categoryName?.let { name ->
+                    categories.firstOrNull { it.name == name }?.let { categoryId = it.id }
+                }
+                if (parsed.tags.isNotEmpty()) {
+                    selectedTags = (selectedTags + parsed.tags).distinctBy { it.lowercase() }
+                }
+                showRecognize = false
+                if (ms != null) toast.show("已识别并填入，请确认后保存", ToastType.SUCCESS)
+            },
+        )
     }
 
     if (showDeleteConfirm) {
