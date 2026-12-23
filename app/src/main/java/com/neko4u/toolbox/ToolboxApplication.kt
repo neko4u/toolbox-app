@@ -1,0 +1,10 @@
+package com.neko4u.toolbox
+
+import android.app.Application
+import com.neko4u.toolbox.data.ToolboxRepository
+import com.neko4u.toolbox.data.db.AppDatabase
+
+class ToolboxApplication : Application() {
+    val database: AppDatabase by lazy { AppDatabase.get(this) }
+    val repository: ToolboxRepository by lazy { ToolboxRepository(database) }
+}
