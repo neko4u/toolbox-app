@@ -1,6 +1,7 @@
 package com.neko4u.toolbox.ui.account
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,12 +44,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.neko4u.toolbox.R
 import com.neko4u.toolbox.ToolboxApplication
 import com.neko4u.toolbox.data.sync.SyncManager
 import com.neko4u.toolbox.ui.components.LocalToast
@@ -265,20 +269,14 @@ private fun ProfileCard(info: com.neko4u.toolbox.data.session.SessionInfo, busy:
     ) {
         Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
+                Image(
+                    painter = painterResource(R.drawable.ic_avatar),
+                    contentDescription = "头像",
+                    contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(ToolboxColors.AccentLight),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = info.name.ifBlank { info.account }.take(1).uppercase(),
-                        color = ToolboxColors.Accent,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
+                        .size(56.dp)
+                        .clip(CircleShape),
+                )
                 Spacer(Modifier.height(0.dp))
                 Column(modifier = Modifier.padding(start = 12.dp)) {                    Text(
                         text = info.name.ifBlank { info.account },
@@ -301,7 +299,10 @@ private fun ProfileCard(info: com.neko4u.toolbox.data.session.SessionInfo, busy:
                 Text("已开启", style = MaterialTheme.typography.bodyMedium, color = ToolboxColors.Accent)
             }
             Spacer(Modifier.height(8.dp))
-            InfoRow("云端版本", if (info.lastRevision > 0) "r${info.lastRevision}" else "尚未同步")
+            InfoRow(
+                "同步状态",
+                if (info.lastRevision > 0 && info.lastSyncAt > 0) "已与云端同步" else "尚未同步到云端",
+            )
             InfoRow(
                 "上次同步",
                 if (info.lastSyncAt > 0) {
@@ -361,7 +362,7 @@ private fun SyncConflictDialog(
     onCloud: () -> Unit,
     onLater: () -> Unit,
 ) {
-    val cloudText = if (conflict.cloudCount >= 0) "云端 ${conflict.cloudCount} 条备忘" else "云端有新变化"
+    val cloudText = if (conflict.cloudCount >= 0) "云端有 ${conflict.cloudCount} 条备忘" else "云端有新变化"
     AlertDialog(
         onDismissRequest = onLater,
         containerColor = ToolboxColors.BgPrimary,
@@ -370,17 +371,17 @@ private fun SyncConflictDialog(
         text = {
             Column {
                 Text(
-                    text = "本地 ${conflict.localCount} 条备忘；$cloudText（云端版本 r${conflict.cloudRevision}）。\n请选择保留哪一边的数据：",
+                    text = "本地有 ${conflict.localCount} 条备忘，$cloudText，两边内容不一样。\n要把哪一边的同步到另一边？",
                     color = ToolboxColors.TextSecondary,
                     fontSize = 14.sp,
                     lineHeight = 21.sp,
                 )
                 Spacer(Modifier.height(8.dp))
                 TextButton(onClick = onLocal, enabled = !busy) {
-                    Text("本地覆盖云端", color = ToolboxColors.Accent, fontSize = 15.sp)
+                    Text("把本地同步上去", color = ToolboxColors.Accent, fontSize = 15.sp)
                 }
                 TextButton(onClick = onCloud, enabled = !busy) {
-                    Text("云端覆盖本地", color = ToolboxColors.Accent, fontSize = 15.sp)
+                    Text("把云端同步下来", color = ToolboxColors.Accent, fontSize = 15.sp)
                 }
             }
         },

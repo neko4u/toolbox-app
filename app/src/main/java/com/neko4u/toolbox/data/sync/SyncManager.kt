@@ -80,18 +80,18 @@ class SyncManager(context: Context, private val repository: ToolboxRepository) {
                 remote.revision == 0 ->
                     if (localCount == 0) {
                         session.setRevision(0)
-                        "已是最新"
+                        "已与云端同步"
                     } else {
-                        val rev = pushSnapshot(token, 0)
-                        "已把本地 $localCount 条备忘上传到云端（版本 r$rev）"
+                        pushSnapshot(token, 0)
+                        "已把本地 $localCount 条备忘同步到云端"
                     }
 
                 local.lastRevision != 0 && remote.revision == local.lastRevision ->
-                    "已是最新（版本 r${remote.revision}）"
+                    "已与云端同步"
 
                 local.lastRevision == 0 && localCount == 0 -> {
                     val n = pullSnapshot(token)
-                    "已从云端拉取 $n 条备忘（版本 r${remote.revision}）"
+                    "已把云端的 $n 条备忘同步到本机"
                 }
 
                 else -> {
@@ -145,9 +145,9 @@ class SyncManager(context: Context, private val repository: ToolboxRepository) {
         if (session.token.isEmpty()) return@withContext "请先登录"
         try {
             val remote = ToolboxApi.syncState(session.token)
-            val rev = pushSnapshot(session.token, remote.revision)
+            pushSnapshot(session.token, remote.revision)
             _conflict.value = null
-            "已用本地数据覆盖云端（版本 r$rev）"
+            "已把本地数据同步到云端"
         } catch (e: ApiException) {
             handleError(e)
             "同步失败：${e.message}"
@@ -160,7 +160,7 @@ class SyncManager(context: Context, private val repository: ToolboxRepository) {
         try {
             val n = pullSnapshot(session.token)
             _conflict.value = null
-            "已用云端数据覆盖本地（$n 条备忘）"
+            "已把云端数据同步到本机（$n 条备忘）"
         } catch (e: ApiException) {
             handleError(e)
             "同步失败：${e.message}"

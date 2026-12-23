@@ -273,7 +273,7 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
         val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
             putExtra(AlarmClock.EXTRA_HOUR, remindTime.hour)
             putExtra(AlarmClock.EXTRA_MINUTES, remindTime.minute)
-            putExtra(AlarmClock.EXTRA_MESSAGE, title.trim().ifBlank { "小工具盒提醒" })
+            putExtra(AlarmClock.EXTRA_MESSAGE, title.trim().ifBlank { "聚合工具提醒" })
             putExtra(AlarmClock.EXTRA_SKIP_UI, false)
         }
         val key = "${remindTime.hour}:${remindTime.minute}|${title.trim()}"

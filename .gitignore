@@ -28,3 +28,6 @@ keystore/
 # 杂项
 *.log
 .DS_Store
+
+# 设计素材原图（本地保留，不入库）
+/resources/

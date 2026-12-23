@@ -117,9 +117,9 @@ fun ToolboxRoot() {
             ToastHost(
                 controller = toastController,
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
+                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(top = 18.dp, start = 24.dp, end = 24.dp),
+                    .padding(start = 24.dp, end = 24.dp, bottom = 120.dp),
             )
         }
     }

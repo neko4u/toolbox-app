@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">小工具盒</string>
+    <string name="app_name">聚合工具</string>
+    <!-- 自适应图标背景色（柔和浅蓝，衬托深蓝徽标） -->
+    <color name="ic_launcher_bg">#EAF2FE</color>
 </resources>

@@ -1,6 +1,7 @@
 package com.neko4u.toolbox.ui.home
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,10 +34,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.neko4u.toolbox.R
 import com.neko4u.toolbox.ToolboxApplication
 import com.neko4u.toolbox.ui.components.LocalToast
 import com.neko4u.toolbox.ui.components.ToastType
@@ -61,7 +65,7 @@ fun HomeScreen(onOpenMemo: () -> Unit, onOpenAccount: () -> Unit) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "小工具盒",
+                    text = "聚合工具",
                     style = MaterialTheme.typography.headlineSmall,
                     color = ToolboxColors.TextPrimary,
                 )
@@ -77,24 +81,43 @@ fun HomeScreen(onOpenMemo: () -> Unit, onOpenAccount: () -> Unit) {
                 color = ToolboxColors.BgPrimary,
                 border = BorderStroke(1.dp, ToolboxColors.BorderSoft),
             ) {
-                Row(
-                    modifier = Modifier
-                        .clickable(onClick = onOpenAccount)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Person,
-                        contentDescription = null,
-                        tint = ToolboxColors.TextSecondary,
-                        modifier = Modifier.size(17.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = if (info.loggedIn) "我的" else "登录",
-                        fontSize = 13.sp,
-                        color = ToolboxColors.TextPrimary,
-                    )
+                if (info.loggedIn) {
+                    // 登录后右上角显示账号头像，点击进入「我的」
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenAccount)
+                            .padding(3.dp),
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_avatar),
+                            contentDescription = "我的",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape),
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .clickable(onClick = onOpenAccount)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Person,
+                            contentDescription = null,
+                            tint = ToolboxColors.TextSecondary,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "登录",
+                            fontSize = 13.sp,
+                            color = ToolboxColors.TextPrimary,
+                        )
+                    }
                 }
             }
         }
