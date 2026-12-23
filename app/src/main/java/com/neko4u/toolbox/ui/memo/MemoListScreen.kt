@@ -50,8 +50,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.neko4u.toolbox.data.db.CategoryEntity
 import com.neko4u.toolbox.data.db.MemoEntity
-import com.neko4u.toolbox.ui.components.LocalToast
-import com.neko4u.toolbox.ui.components.ToastType
+import com.neko4u.toolbox.ui.components.SelectChip
+import com.neko4u.toolbox.ui.components.parseHexColor
 import com.neko4u.toolbox.ui.rememberRepository
 import com.neko4u.toolbox.ui.theme.ToolboxColors
 import java.time.Instant
@@ -65,18 +65,20 @@ fun MemoListScreen(
     onOpenCalendar: () -> Unit,
     onOpenUpcoming: () -> Unit,
     onNewMemo: () -> Unit,
+    onOpenMemo: (Long) -> Unit,
 ) {
     val repo = rememberRepository()
-    val toast = LocalToast.current
 
     LaunchedEffect(Unit) { repo.ensureDefaultCategories() }
 
     val categories by repo.observeCategories().collectAsStateWithLifecycle(initialValue = emptyList())
     val memos by repo.observeMemos().collectAsStateWithLifecycle(initialValue = emptyList())
+    val memoTagNames by repo.observeMemoTagNames().collectAsStateWithLifecycle(initialValue = emptyList())
     var selectedCategory by remember { mutableStateOf<Long?>(null) }
 
     val shown = if (selectedCategory == null) memos else memos.filter { it.categoryId == selectedCategory }
     val categoryById = categories.associateBy { it.id }
+    val tagsByMemo = memoTagNames.groupBy({ it.memoId }, { it.name })
 
     Box(
         modifier = Modifier
@@ -126,17 +128,17 @@ fun MemoListScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item(key = "all") {
-                    CategoryChip(
+                    SelectChip(
                         label = "全部",
                         selected = selectedCategory == null,
                         onClick = { selectedCategory = null },
                     )
                 }
                 items(categories, key = { it.id }) { c ->
-                    CategoryChip(
+                    SelectChip(
                         label = c.name,
                         selected = selectedCategory == c.id,
-                        dotColor = parseHex(c.colorHex),
+                        dotColor = parseHexColor(c.colorHex),
                         onClick = {
                             selectedCategory = if (selectedCategory == c.id) null else c.id
                         },
@@ -162,7 +164,8 @@ fun MemoListScreen(
                             MemoCard(
                                 memo = memo,
                                 category = memo.categoryId?.let { categoryById[it] },
-                                onClick = { toast.show("编辑页将在下一步开放", ToastType.INFO) },
+                                tags = tagsByMemo[memo.id].orEmpty(),
+                                onClick = { onOpenMemo(memo.id) },
                             )
                         }
                     }
@@ -180,41 +183,6 @@ fun MemoListScreen(
             shape = CircleShape,
         ) {
             Icon(imageVector = Icons.Filled.Add, contentDescription = "新建备忘")
-        }
-    }
-}
-
-@Composable
-private fun CategoryChip(
-    label: String,
-    selected: Boolean,
-    dotColor: Color? = null,
-    onClick: () -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = if (selected) ToolboxColors.Accent else ToolboxColors.BgPrimary,
-        border = if (selected) null else BorderStroke(1.dp, ToolboxColors.BorderSoft),
-        modifier = Modifier.clickable(onClick = onClick),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (dotColor != null) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(dotColor)
-                )
-                Spacer(Modifier.width(6.dp))
-            }
-            Text(
-                text = label,
-                fontSize = 13.sp,
-                color = if (selected) Color.White else ToolboxColors.TextSecondary,
-            )
         }
     }
 }
@@ -258,7 +226,12 @@ private fun EmptyMemoState(hasFilter: Boolean) {
 }
 
 @Composable
-private fun MemoCard(memo: MemoEntity, category: CategoryEntity?, onClick: () -> Unit) {
+private fun MemoCard(
+    memo: MemoEntity,
+    category: CategoryEntity?,
+    tags: List<String>,
+    onClick: () -> Unit,
+) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -296,21 +269,46 @@ private fun MemoCard(memo: MemoEntity, category: CategoryEntity?, onClick: () ->
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (category != null) {
+            if (category != null || tags.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(parseHex(category.colorHex))
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = category.name,
-                        fontSize = 12.sp,
-                        color = ToolboxColors.TextMuted,
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (category != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(parseHexColor(category.colorHex))
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = category.name,
+                                fontSize = 12.sp,
+                                color = ToolboxColors.TextMuted,
+                            )
+                        }
+                    }
+                    tags.take(3).forEach { tag ->
+                        Text(
+                            text = tag,
+                            fontSize = 11.sp,
+                            color = ToolboxColors.TextSecondary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(ToolboxColors.BgTertiary)
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                    if (tags.size > 3) {
+                        Text(
+                            text = "+${tags.size - 3}",
+                            fontSize = 11.sp,
+                            color = ToolboxColors.TextMuted,
+                        )
+                    }
                 }
             }
         }
@@ -324,7 +322,3 @@ private fun formatRemind(remindAt: Long, allDay: Boolean): String {
     val dt = LocalDateTime.ofInstant(Instant.ofEpochMilli(remindAt), ZoneId.systemDefault())
     return if (allDay) "${dt.format(dateFormatter)} 全天" else dt.format(dateTimeFormatter)
 }
-
-private fun parseHex(hex: String): Color = runCatching {
-    Color(android.graphics.Color.parseColor(hex))
-}.getOrDefault(ToolboxColors.Accent)

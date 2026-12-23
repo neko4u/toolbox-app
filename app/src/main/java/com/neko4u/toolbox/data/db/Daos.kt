@@ -2,9 +2,13 @@ package com.neko4u.toolbox.data.db
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
+
+/** 列表页展示用：某条备忘挂了哪些标签名。 */
+data class MemoTagName(val memoId: Long, val name: String)
 
 @Dao
 interface MemoDao {
@@ -17,6 +21,9 @@ interface MemoDao {
     )
     fun observeAll(): Flow<List<MemoEntity>>
 
+    @Query("SELECT * FROM memo WHERE id = :id AND isDeleted = 0")
+    suspend fun getById(id: Long): MemoEntity?
+
     @Query("SELECT COUNT(*) FROM memo WHERE isDeleted = 0")
     suspend fun countActive(): Int
 
@@ -25,6 +32,36 @@ interface MemoDao {
 
     @Update
     suspend fun update(memo: MemoEntity)
+
+    @Query("UPDATE memo SET isDeleted = 1, updatedAt = :now WHERE id = :id")
+    suspend fun softDelete(id: Long, now: Long)
+}
+
+@Dao
+interface TagDao {
+    @Query("SELECT * FROM tag ORDER BY name ASC")
+    fun observeAll(): Flow<List<TagEntity>>
+
+    @Query("SELECT id FROM tag WHERE name = :name LIMIT 1")
+    suspend fun findIdByName(name: String): Long?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(tag: TagEntity): Long
+}
+
+@Dao
+interface MemoTagDao {
+    @Query("DELETE FROM memo_tag WHERE memoId = :memoId")
+    suspend fun clearForMemo(memoId: Long)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAll(refs: List<MemoTagCrossRef>)
+
+    @Query("SELECT t.name FROM memo_tag mt INNER JOIN tag t ON t.id = mt.tagId WHERE mt.memoId = :memoId ORDER BY t.name ASC")
+    suspend fun namesForMemo(memoId: Long): List<String>
+
+    @Query("SELECT mt.memoId AS memoId, t.name AS name FROM memo_tag mt INNER JOIN tag t ON t.id = mt.tagId ORDER BY t.name ASC")
+    fun observeMemoTagNames(): Flow<List<MemoTagName>>
 }
 
 @Dao

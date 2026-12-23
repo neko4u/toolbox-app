@@ -13,6 +13,8 @@ import androidx.room.RoomDatabase
 abstract class AppDatabase : RoomDatabase() {
     abstract fun memoDao(): MemoDao
     abstract fun categoryDao(): CategoryDao
+    abstract fun tagDao(): TagDao
+    abstract fun memoTagDao(): MemoTagDao
 
     companion object {
         @Volatile

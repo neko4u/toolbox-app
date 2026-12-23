@@ -1,0 +1,503 @@
+package com.neko4u.toolbox.ui.memo
+
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.neko4u.toolbox.data.db.MemoEntity
+import com.neko4u.toolbox.ui.components.LocalToast
+import com.neko4u.toolbox.ui.components.SelectChip
+import com.neko4u.toolbox.ui.components.ToastType
+import com.neko4u.toolbox.ui.components.parseHexColor
+import com.neko4u.toolbox.ui.rememberRepository
+import com.neko4u.toolbox.ui.theme.ToolboxColors
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+/**
+ * 新建 / 编辑备忘。
+ * memoId <= 0 表示新建；> 0 表示编辑已有备忘（带删除入口）。
+ */
+@Composable
+fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
+    val repo = rememberRepository()
+    val toast = LocalToast.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val categories by repo.observeCategories().collectAsStateWithLifecycle(initialValue = emptyList())
+    val dbTags by repo.observeTags().collectAsStateWithLifecycle(initialValue = emptyList())
+
+    var loading by remember { mutableStateOf(memoId > 0) }
+    var existing by remember { mutableStateOf<MemoEntity?>(null) }
+    var title by remember { mutableStateOf("") }
+    var content by remember { mutableStateOf("") }
+    var categoryId by remember { mutableStateOf<Long?>(null) }
+    var selectedTags by remember { mutableStateOf(listOf<String>()) }
+    var newTag by remember { mutableStateOf("") }
+    var remindEnabled by remember { mutableStateOf(false) }
+    var allDay by remember { mutableStateOf(false) }
+    var remindDate by remember { mutableStateOf(LocalDate.now()) }
+    var remindTime by remember { mutableStateOf(LocalTime.now().plusHours(1).withMinute(0)) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    val isEditing = existing != null
+
+    LaunchedEffect(memoId) {
+        if (memoId > 0) {
+            val m = repo.getMemo(memoId)
+            if (m == null) {
+                toast.show("备忘不存在或已删除", ToastType.ERROR)
+                onBack()
+            } else {
+                existing = m
+                title = m.title
+                content = m.content
+                categoryId = m.categoryId
+                selectedTags = repo.tagNamesForMemo(m.id)
+                remindEnabled = m.remindAt != null
+                allDay = m.allDay
+                m.remindAt?.let { ms ->
+                    val dt = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), ZoneId.systemDefault())
+                    remindDate = dt.toLocalDate()
+                    remindTime = dt.toLocalTime()
+                }
+            }
+            loading = false
+        }
+    }
+
+    fun addTag() {
+        val n = newTag.trim()
+        when {
+            n.isEmpty() -> toast.show("请输入标签名", ToastType.INFO)
+            selectedTags.any { it.equals(n, ignoreCase = true) } -> toast.show("标签已选中", ToastType.INFO)
+            else -> {
+                selectedTags = selectedTags + n
+                newTag = ""
+            }
+        }
+    }
+
+    fun computeRemindAt(): Long {
+        val ldt = if (allDay) remindDate.atStartOfDay() else LocalDateTime.of(remindDate, remindTime)
+        return ldt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    }
+
+    fun save() {
+        val t = title.trim()
+        if (t.isEmpty()) {
+            toast.show("请填写标题", ToastType.ERROR)
+            return
+        }
+        val remindAt = if (remindEnabled) computeRemindAt() else null
+        val past = remindAt != null && remindAt <= System.currentTimeMillis()
+        val base = existing
+        val memo = if (base == null) {
+            MemoEntity(
+                title = t,
+                content = content.trim(),
+                remindAt = remindAt,
+                allDay = remindEnabled && allDay,
+                categoryId = categoryId,
+            )
+        } else {
+            base.copy(
+                title = t,
+                content = content.trim(),
+                remindAt = remindAt,
+                allDay = remindEnabled && allDay,
+                categoryId = categoryId,
+            )
+        }
+        scope.launch {
+            runCatching { repo.saveMemo(memo, selectedTags) }
+                .onSuccess {
+                    if (past) {
+                        toast.show("已保存（提醒时间已过，不会触发提醒）", ToastType.INFO)
+                    } else {
+                        toast.show("已保存", ToastType.SUCCESS)
+                    }
+                    onBack()
+                }
+                .onFailure { toast.show("保存失败：${it.message ?: "未知错误"}", ToastType.ERROR) }
+        }
+    }
+
+    fun openDatePicker() {
+        DatePickerDialog(
+            context,
+            { _, year, month, day -> remindDate = LocalDate.of(year, month + 1, day) },
+            remindDate.year,
+            remindDate.monthValue - 1,
+            remindDate.dayOfMonth,
+        ).show()
+    }
+
+    fun openTimePicker() {
+        TimePickerDialog(
+            context,
+            { _, hour, minute -> remindTime = LocalTime.of(hour, minute) },
+            remindTime.hour,
+            remindTime.minute,
+            true,
+        ).show()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ToolboxColors.BgSecondary),
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // 顶部栏
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 4.dp, end = 8.dp, top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "返回",
+                        tint = ToolboxColors.TextPrimary,
+                    )
+                }
+                Text(
+                    text = if (isEditing) "编辑备忘" else "新建备忘",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = ToolboxColors.TextPrimary,
+                )
+                Spacer(Modifier.weight(1f))
+                if (isEditing) {
+                    TextButton(onClick = { showDeleteConfirm = true }) {
+                        Text(text = "删除", color = ToolboxColors.Danger, fontSize = 14.sp)
+                    }
+                }
+            }
+
+            if (loading) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(text = "加载中…", style = MaterialTheme.typography.bodyMedium, color = ToolboxColors.TextMuted)
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp)
+                        .padding(top = 8.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        placeholder = { Text("标题", color = ToolboxColors.TextMuted) },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = ToolboxColors.TextPrimary),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = editFieldColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    OutlinedTextField(
+                        value = content,
+                        onValueChange = { content = it },
+                        placeholder = { Text("详情（可选）", color = ToolboxColors.TextMuted) },
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = ToolboxColors.TextPrimary),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = editFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 120.dp),
+                    )
+
+                    SectionLabel("分类")
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(categories, key = { it.id }) { c ->
+                            SelectChip(
+                                label = c.name,
+                                selected = categoryId == c.id,
+                                dotColor = parseHexColor(c.colorHex),
+                                onClick = { categoryId = if (categoryId == c.id) null else c.id },
+                            )
+                        }
+                    }
+
+                    SectionLabel("标签")
+                    val tagOptions = remember(selectedTags, dbTags) {
+                        (dbTags.map { it.name } + selectedTags).distinctBy { it.lowercase() }
+                    }
+                    if (tagOptions.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(tagOptions, key = { it.lowercase() }) { name ->
+                                val on = selectedTags.any { it.equals(name, ignoreCase = true) }
+                                SelectChip(
+                                    label = name,
+                                    selected = on,
+                                    onClick = {
+                                        selectedTags = if (on) {
+                                            selectedTags.filterNot { it.equals(name, ignoreCase = true) }
+                                        } else {
+                                            selectedTags + name
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = newTag,
+                            onValueChange = { newTag = it },
+                            placeholder = { Text("新增标签，如：采购", color = ToolboxColors.TextMuted) },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = ToolboxColors.TextPrimary),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = editFieldColors(),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { addTag() }),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        TextButton(onClick = { addTag() }) {
+                            Text(text = "添加", color = ToolboxColors.Accent, fontSize = 14.sp)
+                        }
+                    }
+
+                    SectionLabel("提醒")
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = ToolboxColors.BgPrimary),
+                        border = BorderStroke(1.dp, ToolboxColors.BorderSoft),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "设置提醒",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = ToolboxColors.TextPrimary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Switch(
+                                    checked = remindEnabled,
+                                    onCheckedChange = { remindEnabled = it },
+                                    colors = accentSwitchColors(),
+                                )
+                            }
+                            if (remindEnabled) {
+                                Spacer(Modifier.height(10.dp))
+                                HorizontalDivider(color = ToolboxColors.BorderSoft)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "全天",
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = ToolboxColors.TextPrimary,
+                                        )
+                                        Text(
+                                            text = "只记到日期，不提醒具体时刻",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = ToolboxColors.TextMuted,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = allDay,
+                                        onCheckedChange = { allDay = it },
+                                        colors = accentSwitchColors(),
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { openDatePicker() }
+                                        .padding(vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "日期",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = ToolboxColors.TextSecondary,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = remindDate.format(fullDateFormatter),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = ToolboxColors.TextPrimary,
+                                    )
+                                }
+                                if (!allDay) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { openTimePicker() }
+                                            .padding(vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "时间",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = ToolboxColors.TextSecondary,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            text = remindTime.format(timeFormatter),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = ToolboxColors.TextPrimary,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 底部保存
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    Button(
+                        onClick = { save() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ToolboxColors.Accent,
+                            contentColor = Color.White,
+                        ),
+                    ) {
+                        Text(text = "保存", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+        }
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = ToolboxColors.BgPrimary,
+            shape = RoundedCornerShape(14.dp),
+            title = { Text(text = "删除这条备忘？", color = ToolboxColors.TextPrimary) },
+            text = { Text(text = "删除后不会再出现在列表里，也无法恢复。", color = ToolboxColors.TextSecondary) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        scope.launch {
+                            runCatching { repo.deleteMemo(memoId) }
+                                .onSuccess {
+                                    toast.show("已删除", ToastType.SUCCESS)
+                                    onBack()
+                                }
+                                .onFailure { toast.show("删除失败：${it.message ?: "未知错误"}", ToastType.ERROR) }
+                        }
+                    },
+                ) {
+                    Text(text = "删除", color = ToolboxColors.Danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text(text = "取消", color = ToolboxColors.TextSecondary)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = ToolboxColors.TextMuted,
+        modifier = Modifier.padding(top = 4.dp),
+    )
+}
+
+@Composable
+private fun editFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = ToolboxColors.Accent,
+    unfocusedBorderColor = ToolboxColors.BorderSoft,
+    focusedContainerColor = ToolboxColors.BgPrimary,
+    unfocusedContainerColor = ToolboxColors.BgPrimary,
+    cursorColor = ToolboxColors.Accent,
+)
+
+@Composable
+private fun accentSwitchColors() = SwitchDefaults.colors(
+    checkedThumbColor = Color.White,
+    checkedTrackColor = ToolboxColors.Accent,
+    uncheckedThumbColor = Color.White,
+    uncheckedTrackColor = ToolboxColors.Border,
+    uncheckedBorderColor = ToolboxColors.Border,
+)
+
+private val fullDateFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日")
+private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm")
