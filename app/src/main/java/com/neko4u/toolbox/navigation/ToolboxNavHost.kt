@@ -16,13 +16,14 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.neko4u.toolbox.ui.common.ComingSoonScreen
 import com.neko4u.toolbox.ui.components.LocalToast
 import com.neko4u.toolbox.ui.components.ToastController
 import com.neko4u.toolbox.ui.components.ToastHost
 import com.neko4u.toolbox.ui.home.HomeScreen
+import com.neko4u.toolbox.ui.memo.MemoCalendarScreen
 import com.neko4u.toolbox.ui.memo.MemoEditScreen
 import com.neko4u.toolbox.ui.memo.MemoListScreen
+import com.neko4u.toolbox.ui.memo.MemoUpcomingScreen
 import com.neko4u.toolbox.ui.theme.ToolboxColors
 
 @Composable
@@ -62,10 +63,16 @@ fun ToolboxRoot() {
                     MemoEditScreen(memoId = memoId, onBack = { nav.popBackStack() })
                 }
                 composable("memo/calendar") {
-                    ComingSoonScreen(title = "月历", onBack = { nav.popBackStack() })
+                    MemoCalendarScreen(
+                        onBack = { nav.popBackStack() },
+                        onOpenMemo = { id -> nav.navigate("memo/edit?memoId=$id") },
+                    )
                 }
                 composable("memo/upcoming") {
-                    ComingSoonScreen(title = "近期提醒", onBack = { nav.popBackStack() })
+                    MemoUpcomingScreen(
+                        onBack = { nav.popBackStack() },
+                        onOpenMemo = { id -> nav.navigate("memo/edit?memoId=$id") },
+                    )
                 }
             }
 

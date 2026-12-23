@@ -18,6 +18,7 @@ object ToolboxColors {
     val AccentHover = Color(0xFF1A6AD4)
     val AccentActive = Color(0xFF155DC0)
     val AccentLight = Color(0xFFE8F1FE)
+    val AccentLine = Color(0xFFB9D4FB)
     val BgPrimary = Color(0xFFFFFFFF)
     val BgSecondary = Color(0xFFF5F8FF)
     val BgTertiary = Color(0xFFE8F0FE)
