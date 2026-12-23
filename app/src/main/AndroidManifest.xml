@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 云同步：访问 https://sorielflow.com 的登录/同步接口 -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:name=".ToolboxApplication"

@@ -7,18 +7,25 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.neko4u.toolbox.ToolboxApplication
+import com.neko4u.toolbox.ui.account.AccountScreen
+import com.neko4u.toolbox.ui.account.LoginScreen
+import com.neko4u.toolbox.ui.account.RegisterScreen
 import com.neko4u.toolbox.ui.components.LocalToast
 import com.neko4u.toolbox.ui.components.ToastController
 import com.neko4u.toolbox.ui.components.ToastHost
+import com.neko4u.toolbox.ui.components.ToastType
 import com.neko4u.toolbox.ui.home.HomeScreen
 import com.neko4u.toolbox.ui.memo.MemoCalendarScreen
 import com.neko4u.toolbox.ui.memo.MemoEditScreen
@@ -30,6 +37,14 @@ import com.neko4u.toolbox.ui.theme.ToolboxColors
 fun ToolboxRoot() {
     val nav = rememberNavController()
     val toastController = remember { ToastController() }
+    val app = LocalContext.current.applicationContext as ToolboxApplication
+
+    // 同步模块的异步提示（如「云端数据有变化」）统一走全局 toast
+    LaunchedEffect(Unit) {
+        app.syncManager.messages.collect { m ->
+            toastController.show(m.text, if (m.isError) ToastType.ERROR else ToastType.INFO)
+        }
+    }
 
     CompositionLocalProvider(LocalToast provides toastController) {
         Box(
@@ -39,7 +54,10 @@ fun ToolboxRoot() {
         ) {
             NavHost(navController = nav, startDestination = "home") {
                 composable("home") {
-                    HomeScreen(onOpenMemo = { nav.navigate("memo") })
+                    HomeScreen(
+                        onOpenMemo = { nav.navigate("memo") },
+                        onOpenAccount = { nav.navigate("account") },
+                    )
                 }
                 composable("memo") {
                     MemoListScreen(
@@ -72,6 +90,26 @@ fun ToolboxRoot() {
                     MemoUpcomingScreen(
                         onBack = { nav.popBackStack() },
                         onOpenMemo = { id -> nav.navigate("memo/edit?memoId=$id") },
+                    )
+                }
+                composable("account") {
+                    AccountScreen(
+                        onBack = { nav.popBackStack() },
+                        onLogin = { nav.navigate("login") },
+                        onRegister = { nav.navigate("register") },
+                    )
+                }
+                composable("login") {
+                    LoginScreen(
+                        onBack = { nav.popBackStack() },
+                        onGoRegister = { nav.navigate("register") },
+                        onDone = { nav.popBackStack("account", inclusive = false) },
+                    )
+                }
+                composable("register") {
+                    RegisterScreen(
+                        onBack = { nav.popBackStack() },
+                        onDone = { nav.popBackStack("account", inclusive = false) },
                     )
                 }
             }

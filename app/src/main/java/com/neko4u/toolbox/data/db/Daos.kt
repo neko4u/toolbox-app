@@ -30,14 +30,24 @@ interface MemoDao {
     @Query("SELECT COUNT(*) FROM memo WHERE isDeleted = 0")
     suspend fun countActive(): Int
 
+    /** 同步用：包含软删墓碑的全部行。 */
+    @Query("SELECT * FROM memo ORDER BY id ASC")
+    suspend fun allIncludingDeleted(): List<MemoEntity>
+
     @Insert
     suspend fun insert(memo: MemoEntity): Long
+
+    @Insert
+    suspend fun insertAll(memos: List<MemoEntity>): List<Long>
 
     @Update
     suspend fun update(memo: MemoEntity)
 
     @Query("UPDATE memo SET isDeleted = 1, updatedAt = :now WHERE id = :id")
     suspend fun softDelete(id: Long, now: Long)
+
+    @Query("DELETE FROM memo")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -50,6 +60,9 @@ interface TagDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(tag: TagEntity): Long
+
+    @Query("DELETE FROM tag")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -65,6 +78,9 @@ interface MemoTagDao {
 
     @Query("SELECT mt.memoId AS memoId, t.name AS name FROM memo_tag mt INNER JOIN tag t ON t.id = mt.tagId ORDER BY t.name ASC")
     fun observeMemoTagNames(): Flow<List<MemoTagName>>
+
+    @Query("DELETE FROM memo_tag")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -76,5 +92,12 @@ interface CategoryDao {
     suspend fun countActive(): Int
 
     @Insert
-    suspend fun insertAll(categories: List<CategoryEntity>)
+    suspend fun insertAll(categories: List<CategoryEntity>): List<Long>
+
+    /** 同步用：包含软删墓碑的全部分类。 */
+    @Query("SELECT * FROM category ORDER BY sortOrder ASC, id ASC")
+    suspend fun allIncludingDeleted(): List<CategoryEntity>
+
+    @Query("DELETE FROM category")
+    suspend fun deleteAll()
 }

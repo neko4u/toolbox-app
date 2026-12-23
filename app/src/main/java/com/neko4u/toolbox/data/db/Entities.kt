@@ -28,9 +28,10 @@ data class MemoEntity(
     val updatedAt: Long = System.currentTimeMillis(),
 )
 
-@Entity(tableName = "category")
+@Entity(tableName = "category", indices = [Index(value = ["clientUuid"], unique = true)])
 data class CategoryEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val clientUuid: String = UUID.randomUUID().toString(),
     val name: String,
     val colorHex: String,
     val sortOrder: Int = 0,

@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.neko4u.toolbox.data.db.MemoEntity
+import com.neko4u.toolbox.ToolboxApplication
 import com.neko4u.toolbox.reminder.ReminderScheduler
 import com.neko4u.toolbox.ui.components.LocalToast
 import com.neko4u.toolbox.ui.components.SelectChip
@@ -200,6 +201,7 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
                     } else {
                         toast.show("已保存", ToastType.SUCCESS)
                     }
+                    (context.applicationContext as? ToolboxApplication)?.syncManager?.pushQuietly()
                     onBack()
                 }
                 .onFailure { toast.show("保存失败：${it.message ?: "未知错误"}", ToastType.ERROR) }
@@ -517,6 +519,7 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
                             }
                                 .onSuccess {
                                     toast.show("已删除", ToastType.SUCCESS)
+                                    (context.applicationContext as? ToolboxApplication)?.syncManager?.pushQuietly()
                                     onBack()
                                 }
                                 .onFailure { toast.show("删除失败：${it.message ?: "未知错误"}", ToastType.ERROR) }

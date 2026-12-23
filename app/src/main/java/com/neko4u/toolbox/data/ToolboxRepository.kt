@@ -9,6 +9,9 @@ import com.neko4u.toolbox.data.db.MemoTagName
 import com.neko4u.toolbox.data.db.TagEntity
 import kotlinx.coroutines.flow.Flow
 
+/** 云端快照里的一条备忘：本地行 + 分类业务键 + 标签名列表。 */
+data class CloudMemo(val memo: MemoEntity, val categoryUuid: String?, val tags: List<String>)
+
 class ToolboxRepository(private val db: AppDatabase) {
     private val memoDao = db.memoDao()
     private val categoryDao = db.categoryDao()
@@ -80,5 +83,49 @@ class ToolboxRepository(private val db: AppDatabase) {
                 )
             )
         }
+    }
+
+    // ---------------- 云同步数据访问 ----------------
+
+    suspend fun countActiveMemos(): Int = memoDao.countActive()
+
+    /** 同步上传用：包含软删墓碑。 */
+    suspend fun allCategoriesIncludingDeleted(): List<CategoryEntity> = categoryDao.allIncludingDeleted()
+
+    /** 同步上传用：包含软删墓碑。 */
+    suspend fun allMemosIncludingDeleted(): List<MemoEntity> = memoDao.allIncludingDeleted()
+
+    /** 云端覆盖本地：清空四张表后按云端快照重建，同一事务；返回写入的备忘数。 */
+    suspend fun replaceAllFromCloud(categories: List<CategoryEntity>, memos: List<CloudMemo>): Int {
+        var inserted = 0
+        db.withTransaction {
+            memoTagDao.deleteAll()
+            memoDao.deleteAll()
+            categoryDao.deleteAll()
+            tagDao.deleteAll()
+            val catIds = if (categories.isEmpty()) emptyList() else categoryDao.insertAll(categories)
+            val idByUuid = categories.mapIndexed { i, c -> c.clientUuid to catIds[i] }.toMap()
+            val toInsert = memos.map { cm ->
+                cm.memo.copy(id = 0, categoryId = cm.categoryUuid?.let { idByUuid[it] })
+            }
+            val memoIds = if (toInsert.isEmpty()) emptyList() else memoDao.insertAll(toInsert)
+            inserted = memoIds.size
+            val tagIdCache = mutableMapOf<String, Long>()
+            memos.forEachIndexed { i, cm ->
+                val refs = cm.tags.mapNotNull { rawName ->
+                    val name = rawName.trim()
+                    if (name.isEmpty()) return@mapNotNull null
+                    val tagId = tagIdCache.getOrPut(name) {
+                        tagDao.findIdByName(name) ?: run {
+                            tagDao.insert(TagEntity(name = name))
+                            tagDao.findIdByName(name) ?: 0L
+                        }
+                    }
+                    if (tagId == 0L) null else MemoTagCrossRef(memoIds[i], tagId)
+                }
+                if (refs.isNotEmpty()) memoTagDao.insertAll(refs)
+            }
+        }
+        return inserted
     }
 }

@@ -21,25 +21,32 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.neko4u.toolbox.ToolboxApplication
 import com.neko4u.toolbox.ui.components.LocalToast
 import com.neko4u.toolbox.ui.components.ToastType
 import com.neko4u.toolbox.ui.theme.ToolboxColors
 
 @Composable
-fun HomeScreen(onOpenMemo: () -> Unit) {
+fun HomeScreen(onOpenMemo: () -> Unit, onOpenAccount: () -> Unit) {
     val toast = LocalToast.current
+    val app = LocalContext.current.applicationContext as ToolboxApplication
+    val info by app.syncManager.session.info.collectAsStateWithLifecycle()
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -48,17 +55,49 @@ fun HomeScreen(onOpenMemo: () -> Unit) {
             .padding(horizontal = 16.dp)
             .padding(top = 20.dp, bottom = 24.dp),
     ) {
-        Text(
-            text = "小工具盒",
-            style = MaterialTheme.typography.headlineSmall,
-            color = ToolboxColors.TextPrimary,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "常用小工具，一个入口",
-            style = MaterialTheme.typography.bodySmall,
-            color = ToolboxColors.TextSecondary,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "小工具盒",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = ToolboxColors.TextPrimary,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "常用小工具，一个入口",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ToolboxColors.TextSecondary,
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(99.dp),
+                color = ToolboxColors.BgPrimary,
+                border = BorderStroke(1.dp, ToolboxColors.BorderSoft),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clickable(onClick = onOpenAccount)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Person,
+                        contentDescription = null,
+                        tint = ToolboxColors.TextSecondary,
+                        modifier = Modifier.size(17.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = if (info.loggedIn) "我的" else "登录",
+                        fontSize = 13.sp,
+                        color = ToolboxColors.TextPrimary,
+                    )
+                }
+            }
+        }
 
         Spacer(Modifier.height(24.dp))
         Text(
@@ -97,7 +136,7 @@ fun HomeScreen(onOpenMemo: () -> Unit) {
             )
             Spacer(Modifier.width(6.dp))
             Text(
-                text = "游客模式 · 数据保存在本机",
+                text = if (info.loggedIn) "已登录 ${info.account} · 云同步已开启" else "游客模式 · 数据保存在本机",
                 fontSize = 12.sp,
                 color = ToolboxColors.TextMuted,
             )
