@@ -1,7 +1,15 @@
 package com.neko4u.toolbox.ui.memo
 
+import android.Manifest
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -57,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.neko4u.toolbox.data.db.MemoEntity
+import com.neko4u.toolbox.reminder.ReminderScheduler
 import com.neko4u.toolbox.ui.components.LocalToast
 import com.neko4u.toolbox.ui.components.SelectChip
 import com.neko4u.toolbox.ui.components.ToastType
@@ -97,6 +106,7 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
     var remindDate by remember { mutableStateOf(LocalDate.now()) }
     var remindTime by remember { mutableStateOf(LocalTime.now().plusHours(1).withMinute(0)) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showExactDialog by remember { mutableStateOf(false) }
 
     val isEditing = existing != null
 
@@ -141,7 +151,7 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
         return ldt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
     }
 
-    fun save() {
+    fun doSave() {
         val t = title.trim()
         if (t.isEmpty()) {
             toast.show("请填写标题", ToastType.ERROR)
@@ -168,7 +178,22 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
             )
         }
         scope.launch {
-            runCatching { repo.saveMemo(memo, selectedTags) }
+            runCatching {
+                val savedId = repo.saveMemo(memo, selectedTags)
+                val saved = memo.copy(id = savedId)
+                if (saved.remindAt != null && saved.remindAt > System.currentTimeMillis()) {
+                    ReminderScheduler.schedule(
+                        context.applicationContext,
+                        saved.id,
+                        saved.remindAt,
+                        saved.title,
+                        saved.content,
+                    )
+                } else {
+                    // 删除提醒 / 时间已过：把旧闹钟取消掉，避免残留
+                    ReminderScheduler.cancel(context.applicationContext, saved.id)
+                }
+            }
                 .onSuccess {
                     if (past) {
                         toast.show("已保存（提醒时间已过，不会触发提醒）", ToastType.INFO)
@@ -179,6 +204,42 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
                 }
                 .onFailure { toast.show("保存失败：${it.message ?: "未知错误"}", ToastType.ERROR) }
         }
+    }
+
+    fun proceedAfterNotifyPermission() {
+        if (remindEnabled && !ReminderScheduler.canScheduleExact(context)) {
+            showExactDialog = true
+            return
+        }
+        doSave()
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            proceedAfterNotifyPermission()
+        } else {
+            toast.show("未授予通知权限，无法设置提醒", ToastType.ERROR)
+        }
+    }
+
+    fun requestSave() {
+        if (title.trim().isEmpty()) {
+            toast.show("请填写标题", ToastType.ERROR)
+            return
+        }
+        if (!remindEnabled) {
+            doSave()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
+        }
+        proceedAfterNotifyPermission()
     }
 
     fun openDatePicker() {
@@ -421,7 +482,7 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
                     Button(
-                        onClick = { save() },
+                        onClick = { requestSave() },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp),
@@ -450,7 +511,10 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
                     onClick = {
                         showDeleteConfirm = false
                         scope.launch {
-                            runCatching { repo.deleteMemo(memoId) }
+                            runCatching {
+                                repo.deleteMemo(memoId)
+                                ReminderScheduler.cancel(context.applicationContext, memoId)
+                            }
                                 .onSuccess {
                                     toast.show("已删除", ToastType.SUCCESS)
                                     onBack()
@@ -465,6 +529,50 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) {
                     Text(text = "取消", color = ToolboxColors.TextSecondary)
+                }
+            },
+        )
+    }
+
+    if (showExactDialog) {
+        AlertDialog(
+            onDismissRequest = { showExactDialog = false },
+            containerColor = ToolboxColors.BgPrimary,
+            shape = RoundedCornerShape(14.dp),
+            title = { Text(text = "需要开启「闹钟和提醒」权限", color = ToolboxColors.TextPrimary) },
+            text = {
+                Text(
+                    text = "为了准点弹出提醒，请在系统设置里允许本应用使用闹钟和提醒。不开启也能保存，但提醒可能延迟几分钟。",
+                    color = ToolboxColors.TextSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showExactDialog = false
+                        runCatching {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                    Uri.parse("package:${context.packageName}"),
+                                )
+                            )
+                        }.onFailure {
+                            toast.show("无法打开系统设置，请手动前往设置开启", ToastType.ERROR)
+                        }
+                    },
+                ) {
+                    Text(text = "去开启", color = ToolboxColors.Accent)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showExactDialog = false
+                        doSave()
+                    },
+                ) {
+                    Text(text = "仍然保存", color = ToolboxColors.TextSecondary)
                 }
             },
         )

@@ -24,6 +24,9 @@ interface MemoDao {
     @Query("SELECT * FROM memo WHERE id = :id AND isDeleted = 0")
     suspend fun getById(id: Long): MemoEntity?
 
+    @Query("SELECT * FROM memo WHERE isDeleted = 0 AND remindAt IS NOT NULL")
+    suspend fun activeWithRemind(): List<MemoEntity>
+
     @Query("SELECT COUNT(*) FROM memo WHERE isDeleted = 0")
     suspend fun countActive(): Int
 
