@@ -11,6 +11,8 @@ data class SessionInfo(
     val uid: Int = 0,
     val lastRevision: Int = 0,
     val lastSyncAt: Long = 0L,
+    /** 头像相对路径（/media/avatars/xxx.png），来自 /api/user_profile/；空串=用内置默认头像。 */
+    val avatar: String = "",
 )
 
 /** 登录态与同步进度（SharedPreferences 持久化，StateFlow 供界面观察）。 */
@@ -31,6 +33,7 @@ class SessionStore(context: Context) {
         uid = prefs.getInt("uid", 0),
         lastRevision = prefs.getInt("lastRevision", 0),
         lastSyncAt = prefs.getLong("lastSyncAt", 0L),
+        avatar = prefs.getString("avatar", "") ?: "",
     )
 
     fun saveLogin(token: String, uid: Int, account: String, name: String) {
@@ -41,7 +44,20 @@ class SessionStore(context: Context) {
             .putString("name", name)
             .putInt("lastRevision", 0)
             .putLong("lastSyncAt", 0L)
+            .remove("avatar")
             .apply()
+        _info.value = load()
+    }
+
+    /** 资料刷新（/api/user_profile/）：只更新 uid/name/avatar，不动 token 与同步进度。 */
+    fun saveProfile(uid: Int, name: String, avatar: String) {
+        val cur = _info.value
+        if ((uid <= 0 || uid == cur.uid) && (name.isBlank() || name == cur.name) && avatar == cur.avatar) return
+        prefs.edit().apply {
+            if (uid > 0) putInt("uid", uid)
+            if (name.isNotBlank()) putString("name", name)
+            putString("avatar", avatar)
+        }.apply()
         _info.value = load()
     }
 

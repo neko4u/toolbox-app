@@ -61,6 +61,19 @@ class SyncManager(context: Context, private val repository: ToolboxRepository) {
     suspend fun login(account: String, pwd: String) = withContext(Dispatchers.IO) {
         val result = ToolboxApi.login(account, pwd)
         session.saveLogin(result.token, result.uid, account, result.name.ifBlank { account })
+        refreshProfile()
+    }
+
+    /** 刷新用户资料（头像/昵称/uid），复用服务端 /api/user_profile/；失败静默，不影响使用。 */
+    suspend fun refreshProfile() {
+        val token = session.token
+        if (token.isEmpty()) return
+        try {
+            val p = ToolboxApi.userProfile(token)
+            session.saveProfile(p.uid, p.name, p.avatar)
+        } catch (_: Exception) {
+            // 网络失败或 token 失效：沿用上一次的资料/默认头像；401 会由 syncNow 统一处理登出
+        }
     }
 
     fun logout() {
@@ -72,6 +85,7 @@ class SyncManager(context: Context, private val repository: ToolboxRepository) {
     suspend fun syncNow(): String = withContext(Dispatchers.IO) {
         val token = session.token
         if (token.isEmpty()) return@withContext "请先登录"
+        refreshProfile()
         try {
             val remote = ToolboxApi.syncState(token)
             val local = session.info.value

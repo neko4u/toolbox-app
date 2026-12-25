@@ -1,7 +1,6 @@
 package com.neko4u.toolbox.ui.account
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,19 +43,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.neko4u.toolbox.R
 import com.neko4u.toolbox.ToolboxApplication
 import com.neko4u.toolbox.data.sync.SyncManager
 import com.neko4u.toolbox.ui.components.LocalToast
 import com.neko4u.toolbox.ui.components.ToastType
+import com.neko4u.toolbox.ui.components.UserAvatar
 import com.neko4u.toolbox.ui.theme.ToolboxColors
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -269,13 +266,10 @@ private fun ProfileCard(info: com.neko4u.toolbox.data.session.SessionInfo, busy:
     ) {
         Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Image(
-                    painter = painterResource(R.drawable.ic_avatar),
+                UserAvatar(
+                    avatar = info.avatar,
+                    modifier = Modifier.size(56.dp),
                     contentDescription = "头像",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(CircleShape),
                 )
                 Spacer(Modifier.height(0.dp))
                 Column(modifier = Modifier.padding(start = 12.dp)) {                    Text(

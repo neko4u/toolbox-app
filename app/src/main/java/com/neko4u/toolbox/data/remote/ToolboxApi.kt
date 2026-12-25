@@ -11,6 +11,9 @@ class ApiException(val httpStatus: Int, val code: Int, message: String, val revi
 
 data class LoginResult(val token: String, val uid: Int, val name: String)
 
+/** /api/user_profile/ 返回：uid、name、avatar（相对路径如 /media/avatars/10001.png，或空串）。 */
+data class UserProfile(val uid: Int, val name: String, val avatar: String)
+
 data class RemoteState(val revision: Int, val memoCount: Int)
 
 /**
@@ -98,6 +101,28 @@ object ToolboxApi {
             put("pwd_confirm", pwdConfirm)
         }
         request("POST", "/api/toolbox/register/", body = body)
+    }
+
+    /**
+     * 用户资料（复用服务端已有的 /api/user_profile/，与 FrpClient 同一个接口）：
+     * Authorization 用同一套 JwtService 签发的 token；返回顶层字段 uid/name/avatar，
+     * avatar 是相对路径（形如 /media/avatars/10001.png），空串表示没有头像。
+     */
+    fun userProfile(token: String): UserProfile {
+        val json = request("GET", "/api/user_profile/", token = token)
+        return UserProfile(
+            uid = json.optInt("uid", 0),
+            name = json.optString("name"),
+            avatar = json.optString("avatar"),
+        )
+    }
+
+    /** 把服务端返回的相对路径（/media/...）拼成完整地址；已是 http 开头的原样返回。 */
+    fun absoluteUrl(pathOrUrl: String): String {
+        val p = pathOrUrl.trim()
+        if (p.isEmpty()) return ""
+        return if (p.startsWith("http://", true) || p.startsWith("https://", true)) p
+        else BASE_URL + "/" + p.trimStart('/')
     }
 
     fun syncState(token: String): RemoteState {

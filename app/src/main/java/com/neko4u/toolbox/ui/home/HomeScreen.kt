@@ -1,7 +1,6 @@
 package com.neko4u.toolbox.ui.home
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -34,16 +33,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.neko4u.toolbox.R
 import com.neko4u.toolbox.ToolboxApplication
 import com.neko4u.toolbox.ui.components.LocalToast
 import com.neko4u.toolbox.ui.components.ToastType
+import com.neko4u.toolbox.ui.components.UserAvatar
 import com.neko4u.toolbox.ui.theme.ToolboxColors
 
 @Composable
@@ -89,13 +86,10 @@ fun HomeScreen(onOpenMemo: () -> Unit, onOpenAccount: () -> Unit) {
                             .clickable(onClick = onOpenAccount)
                             .padding(3.dp),
                     ) {
-                        Image(
-                            painter = painterResource(R.drawable.ic_avatar),
+                        UserAvatar(
+                            avatar = info.avatar,
+                            modifier = Modifier.size(34.dp),
                             contentDescription = "我的",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape),
                         )
                     }
                 } else {
