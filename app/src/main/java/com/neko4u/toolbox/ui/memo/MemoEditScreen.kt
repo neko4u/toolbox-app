@@ -106,7 +106,7 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
     var remindEnabled by remember { mutableStateOf(false) }
     var allDay by remember { mutableStateOf(false) }
     var remindDate by remember { mutableStateOf(LocalDate.now()) }
-    var remindTime by remember { mutableStateOf(LocalTime.now().plusHours(1).withMinute(0)) }
+    var remindTime by remember { mutableStateOf(LocalTime.now().plusHours(1).withMinute(0).withSecond(0).withNano(0)) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showExactDialog by remember { mutableStateOf(false) }
     var showRecognize by remember { mutableStateOf(false) }
@@ -152,7 +152,8 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
     }
 
     fun computeRemindAt(): Long {
-        val ldt = if (allDay) remindDate.atStartOfDay() else LocalDateTime.of(remindDate, remindTime)
+        val ldt = if (allDay) remindDate.atStartOfDay()
+        else LocalDateTime.of(remindDate, remindTime.withSecond(0).withNano(0))
         return ldt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
     }
 
@@ -186,7 +187,7 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
             runCatching {
                 val savedId = repo.saveMemo(memo, selectedTags)
                 val saved = memo.copy(id = savedId)
-                if (saved.remindAt != null && saved.remindAt > System.currentTimeMillis()) {
+                if (!saved.isDone && saved.remindAt != null && saved.remindAt > System.currentTimeMillis()) {
                     ReminderScheduler.schedule(
                         context.applicationContext,
                         saved.id,

@@ -102,7 +102,7 @@ object ReminderScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val text = content.ifBlank { "备忘提醒时间到了" }
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(text)
@@ -110,8 +110,38 @@ object ReminderScheduler {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(contentPi)
-            .build()
-        nm.notify(memoId.toInt(), notification)
+        // 通知上的快捷动作：已处理 / 延期7天 / 延期30天（都由 ReminderReceiver 处理）
+        addAction(builder, context, memoId, 0, "已处理", ReminderActions.ACTION_MARK_DONE)
+        addAction(builder, context, memoId, 1, "延期7天", ReminderActions.ACTION_SNOOZE_7)
+        addAction(builder, context, memoId, 2, "延期30天", ReminderActions.ACTION_SNOOZE_30)
+        nm.notify(memoId.toInt(), builder.build())
+    }
+
+    private fun addAction(
+        builder: NotificationCompat.Builder,
+        context: Context,
+        memoId: Long,
+        slot: Int,
+        label: String,
+        action: String,
+    ) {
+        val intent = Intent(context, ReminderReceiver::class.java).apply {
+            this.action = action
+            putExtra(EXTRA_MEMO_ID, memoId)
+        }
+        val pi = PendingIntent.getBroadcast(
+            context,
+            (memoId * 4 + slot).toInt(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        builder.addAction(R.drawable.ic_notification, label, pi)
+    }
+
+    /** 关闭某条备忘已弹出的提醒通知（如果有）。 */
+    fun cancelNotification(context: Context, memoId: Long) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.cancel(memoId.toInt())
     }
 
     /**
@@ -121,7 +151,8 @@ object ReminderScheduler {
     suspend fun resyncAll(context: Context) {
         val db = AppDatabase.get(context)
         val now = System.currentTimeMillis()
-        val pending = db.memoDao().activeWithRemind().filter { it.remindAt != null && it.remindAt > now }
+        val pending = db.memoDao().activeWithRemind()
+            .filter { !it.isDone && it.remindAt != null && it.remindAt > now }
         pending.forEach { memo ->
             schedule(context, memo.id, memo.remindAt!!, memo.title, memo.content)
         }

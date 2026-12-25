@@ -25,9 +25,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -38,6 +40,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,6 +55,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -61,6 +66,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.neko4u.toolbox.ToolboxApplication
 import com.neko4u.toolbox.data.db.CategoryEntity
 import com.neko4u.toolbox.data.db.MemoEntity
+import com.neko4u.toolbox.reminder.ReminderActions
 import com.neko4u.toolbox.reminder.ReminderScheduler
 import com.neko4u.toolbox.ui.components.LocalToast
 import com.neko4u.toolbox.ui.components.SelectChip
@@ -91,13 +97,19 @@ fun MemoListScreen(
     val memos by repo.observeMemos().collectAsStateWithLifecycle(initialValue = emptyList())
     val memoTagNames by repo.observeMemoTagNames().collectAsStateWithLifecycle(initialValue = emptyList())
     var selectedCategory by remember { mutableStateOf<Long?>(null) }
+    var query by remember { mutableStateOf("") }
     val toast = LocalToast.current
     val app = LocalContext.current.applicationContext as ToolboxApplication
     val scope = rememberCoroutineScope()
     var menuMemo by remember { mutableStateOf<MemoEntity?>(null) }
     var deleteTarget by remember { mutableStateOf<MemoEntity?>(null) }
 
-    val shown = if (selectedCategory == null) memos else memos.filter { it.categoryId == selectedCategory }
+    // 搜索：按空白拆成多个关键词（空格 = 逻辑「+」，全部命中才算命中）；每个词在标题或内容里包含即可（忽略大小写）
+    val tokens = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val shown = memos.filter { m ->
+        (selectedCategory == null || m.categoryId == selectedCategory) &&
+            tokens.all { t -> m.title.contains(t, ignoreCase = true) || m.content.contains(t, ignoreCase = true) }
+    }
     val categoryById = categories.associateBy { it.id }
     val tagsByMemo = memoTagNames.groupBy({ it.memoId }, { it.name })
 
@@ -166,7 +178,51 @@ fun MemoListScreen(
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
+
+            // 搜索框：输入即时过滤，空格分隔多个关键词
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                placeholder = {
+                    Text("搜索标题或内容", color = ToolboxColors.TextMuted, fontSize = 14.sp)
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = "搜索",
+                        tint = ToolboxColors.TextMuted,
+                        modifier = Modifier.size(20.dp),
+                    )
+                },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "清空搜索",
+                                tint = ToolboxColors.TextMuted,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = ToolboxColors.TextPrimary),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = ToolboxColors.BgPrimary,
+                    unfocusedContainerColor = ToolboxColors.BgPrimary,
+                    focusedBorderColor = ToolboxColors.Accent,
+                    unfocusedBorderColor = ToolboxColors.BorderSoft,
+                    cursorColor = ToolboxColors.Accent,
+                ),
+            )
+
+            Spacer(Modifier.height(10.dp))
 
             Box(
                 modifier = Modifier
@@ -174,7 +230,7 @@ fun MemoListScreen(
                     .fillMaxWidth(),
             ) {
                 if (shown.isEmpty()) {
-                    EmptyMemoState(hasFilter = selectedCategory != null)
+                    EmptyMemoState(hasFilter = selectedCategory != null, searching = query.isNotBlank())
                 } else {
                     LazyColumn(
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
@@ -230,6 +286,53 @@ fun MemoListScreen(
                 Spacer(Modifier.height(8.dp))
                 HorizontalDivider(color = ToolboxColors.BorderSoft)
                 Spacer(Modifier.height(6.dp))
+                TextButton(
+                    onClick = {
+                        menuMemo = null
+                        val target = !memo.isDone
+                        scope.launch {
+                            runCatching { ReminderActions.markDone(app.applicationContext, memo.id, target) }
+                                .onSuccess {
+                                    toast.show(if (target) "已标记为已处理" else "已恢复为待处理", ToastType.SUCCESS)
+                                }
+                                .onFailure { toast.show("操作失败：${it.message ?: "未知错误"}", ToastType.ERROR) }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = if (memo.isDone) "恢复为待处理" else "标记已处理",
+                        color = ToolboxColors.TextPrimary,
+                        fontSize = 15.sp,
+                    )
+                }
+                if (memo.remindAt != null) {
+                    listOf(
+                        ReminderActions.SNOOZE_DAYS_SHORT to "延期7天",
+                        ReminderActions.SNOOZE_DAYS_LONG to "延期30天",
+                    ).forEach { (days, label) ->
+                        TextButton(
+                            onClick = {
+                                menuMemo = null
+                                scope.launch {
+                                    runCatching { ReminderActions.snooze(app.applicationContext, memo.id, days) }
+                                        .onSuccess { newAt ->
+                                            if (newAt != null) {
+                                                toast.show(
+                                                    "已$label，提醒时间改为 ${formatRemind(newAt, memo.allDay)}",
+                                                    ToastType.SUCCESS,
+                                                )
+                                            }
+                                        }
+                                        .onFailure { toast.show("延期失败：${it.message ?: "未知错误"}", ToastType.ERROR) }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(label, color = ToolboxColors.TextPrimary, fontSize = 15.sp)
+                        }
+                    }
+                }
                 TextButton(
                     onClick = {
                         menuMemo = null
@@ -295,7 +398,7 @@ fun MemoListScreen(
 }
 
 @Composable
-private fun EmptyMemoState(hasFilter: Boolean) {
+private fun EmptyMemoState(hasFilter: Boolean, searching: Boolean = false) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -311,7 +414,7 @@ private fun EmptyMemoState(hasFilter: Boolean) {
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = Icons.Filled.Edit,
+                imageVector = if (searching) Icons.Filled.Search else Icons.Filled.Edit,
                 contentDescription = null,
                 tint = ToolboxColors.Accent,
                 modifier = Modifier.size(30.dp),
@@ -319,13 +422,21 @@ private fun EmptyMemoState(hasFilter: Boolean) {
         }
         Spacer(Modifier.height(16.dp))
         Text(
-            text = if (hasFilter) "这个分类下还没有备忘" else "还没有备忘",
+            text = when {
+                searching -> "没有找到匹配的备忘"
+                hasFilter -> "这个分类下还没有备忘"
+                else -> "还没有备忘"
+            },
             style = MaterialTheme.typography.titleMedium,
             color = ToolboxColors.TextPrimary,
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = if (hasFilter) "切到「全部」看看其他备忘" else "点右下角「+」记下第一条备忘",
+            text = when {
+                searching -> "换个关键词，或清空搜索框"
+                hasFilter -> "切到「全部」看看其他备忘"
+                else -> "点右下角「+」记下第一条备忘"
+            },
             style = MaterialTheme.typography.bodySmall,
             color = ToolboxColors.TextMuted,
         )
@@ -341,12 +452,19 @@ private fun MemoCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
+    val now = System.currentTimeMillis()
+    // 已过提醒时间且未处理 → 红色指示；全天备忘以当天结束（次日 0 点）为界
+    val overdue = !memo.isDone && memo.remindAt != null &&
+        (if (memo.allDay) memo.remindAt + DAY_MS <= now else memo.remindAt <= now)
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = ToolboxColors.BgPrimary),
+        colors = CardDefaults.cardColors(
+            containerColor = if (memo.isDone) ToolboxColors.BgPrimary.copy(alpha = 0.72f) else ToolboxColors.BgPrimary
+        ),
         border = BorderStroke(1.dp, ToolboxColors.BorderSoft),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
@@ -354,17 +472,33 @@ private fun MemoCard(
                 Text(
                     text = memo.title,
                     style = MaterialTheme.typography.titleMedium,
-                    color = ToolboxColors.TextPrimary,
+                    color = if (memo.isDone) ToolboxColors.TextSecondary else ToolboxColors.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (memo.isDone) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "已处理",
+                        fontSize = 11.sp,
+                        color = ToolboxColors.TextMuted,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(ToolboxColors.BgTertiary)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
                 if (memo.remindAt != null) {
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = formatRemind(memo.remindAt, memo.allDay),
                         fontSize = 12.sp,
-                        color = ToolboxColors.Accent,
+                        color = when {
+                            memo.isDone -> ToolboxColors.TextMuted
+                            overdue -> ToolboxColors.Danger
+                            else -> ToolboxColors.Accent
+                        },
                     )
                 }
             }
@@ -373,7 +507,7 @@ private fun MemoCard(
                 Text(
                     text = memo.content,
                     style = MaterialTheme.typography.bodySmall,
-                    color = ToolboxColors.TextSecondary,
+                    color = if (memo.isDone) ToolboxColors.TextMuted else ToolboxColors.TextSecondary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -426,6 +560,7 @@ private fun MemoCard(
 
 private val dateTimeFormatter = DateTimeFormatter.ofPattern("M月d日 HH:mm")
 private val dateFormatter = DateTimeFormatter.ofPattern("M月d日")
+private const val DAY_MS = 86_400_000L
 
 private fun formatRemind(remindAt: Long, allDay: Boolean): String {
     val dt = LocalDateTime.ofInstant(Instant.ofEpochMilli(remindAt), ZoneId.systemDefault())

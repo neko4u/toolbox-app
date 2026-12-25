@@ -66,7 +66,7 @@ fun MemoUpcomingScreen(onBack: () -> Unit, onOpenMemo: (Long) -> Unit) {
     val now = remember { System.currentTimeMillis() }
     val today = remember { LocalDate.now() }
 
-    val upcoming = memos.filter { it.remindAt != null && it.remindAt >= now }.sortedBy { it.remindAt }
+    val upcoming = memos.filter { it.remindAt != null && it.remindAt >= now && !it.isDone }.sortedBy { it.remindAt }
 
     Column(
         modifier = Modifier

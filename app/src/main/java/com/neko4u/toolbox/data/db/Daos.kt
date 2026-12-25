@@ -12,11 +12,13 @@ data class MemoTagName(val memoId: Long, val name: String)
 
 @Dao
 interface MemoDao {
-    // 有提醒的按提醒时间升序在前，没有提醒的排后面；同时间按创建时间倒序
+    // 未处理的在前、已处理的靠后；有提醒的按提醒时间升序，没有提醒的排后面；同时间按创建时间倒序
     @Query(
         """
         SELECT * FROM memo WHERE isDeleted = 0
-        ORDER BY CASE WHEN remindAt IS NULL THEN 1 ELSE 0 END, remindAt ASC, createdAt DESC
+        ORDER BY isDone ASC,
+                 CASE WHEN remindAt IS NULL THEN 1 ELSE 0 END,
+                 remindAt ASC, createdAt DESC
         """
     )
     fun observeAll(): Flow<List<MemoEntity>>
@@ -24,7 +26,7 @@ interface MemoDao {
     @Query("SELECT * FROM memo WHERE id = :id AND isDeleted = 0")
     suspend fun getById(id: Long): MemoEntity?
 
-    @Query("SELECT * FROM memo WHERE isDeleted = 0 AND remindAt IS NOT NULL")
+    @Query("SELECT * FROM memo WHERE isDeleted = 0 AND isDone = 0 AND remindAt IS NOT NULL")
     suspend fun activeWithRemind(): List<MemoEntity>
 
     @Query("SELECT COUNT(*) FROM memo WHERE isDeleted = 0")
@@ -45,6 +47,12 @@ interface MemoDao {
 
     @Query("UPDATE memo SET isDeleted = 1, updatedAt = :now WHERE id = :id")
     suspend fun softDelete(id: Long, now: Long)
+
+    @Query("UPDATE memo SET isDone = :done, updatedAt = :now WHERE id = :id")
+    suspend fun setDone(id: Long, done: Boolean, now: Long)
+
+    @Query("UPDATE memo SET remindAt = :remindAt, updatedAt = :now WHERE id = :id")
+    suspend fun setRemindAt(id: Long, remindAt: Long, now: Long)
 
     @Query("DELETE FROM memo")
     suspend fun deleteAll()

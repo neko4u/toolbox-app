@@ -8,6 +8,9 @@ import com.neko4u.toolbox.data.db.MemoTagCrossRef
 import com.neko4u.toolbox.data.db.MemoTagName
 import com.neko4u.toolbox.data.db.TagEntity
 import kotlinx.coroutines.flow.Flow
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 /** 云端快照里的一条备忘：本地行 + 分类业务键 + 标签名列表。 */
 data class CloudMemo(val memo: MemoEntity, val categoryUuid: String?, val tags: List<String>)
@@ -69,6 +72,30 @@ class ToolboxRepository(private val db: AppDatabase) {
 
     suspend fun deleteMemo(id: Long) {
         memoDao.softDelete(id, System.currentTimeMillis())
+    }
+
+    /** 标记/取消「已处理」。 */
+    suspend fun setMemoDone(id: Long, done: Boolean) {
+        memoDao.setDone(id, done, System.currentTimeMillis())
+    }
+
+    /**
+     * 延期提醒：从原提醒时间顺延 days 天；若已过期，则从今天起往后 days 天的同一时刻（保留原来的时:分）。
+     * 返回新的提醒时间；没有提醒时间或备忘不存在返回 null。
+     */
+    suspend fun postponeMemoRemind(id: Long, days: Int, now: Long = System.currentTimeMillis()): Long? {
+        val m = memoDao.getById(id) ?: return null
+        val old = m.remindAt ?: return null
+        val zone = ZoneId.systemDefault()
+        val newAt = if (old > now) {
+            Instant.ofEpochMilli(old).atZone(zone).plusDays(days.toLong()).toInstant().toEpochMilli()
+        } else {
+            val origTime = Instant.ofEpochMilli(old).atZone(zone).toLocalTime()
+            LocalDate.now(zone).plusDays(days.toLong()).atTime(origTime)
+                .atZone(zone).toInstant().toEpochMilli()
+        }
+        memoDao.setRemindAt(id, newAt, now)
+        return newAt
     }
 
     /** 首次启动（本地一条分类都没有时）预置 4 个分类，用户可改名/删除。 */
