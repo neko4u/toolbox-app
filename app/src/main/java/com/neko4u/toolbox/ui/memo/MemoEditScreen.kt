@@ -17,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -59,6 +60,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +70,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.neko4u.toolbox.data.db.MemoEntity
 import com.neko4u.toolbox.ToolboxApplication
+import com.neko4u.toolbox.reminder.ReminderActions
 import com.neko4u.toolbox.reminder.ReminderScheduler
 import com.neko4u.toolbox.ui.components.LocalToast
 import com.neko4u.toolbox.ui.components.SelectChip
@@ -155,6 +158,29 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
         val ldt = if (allDay) remindDate.atStartOfDay()
         else LocalDateTime.of(remindDate, remindTime.withSecond(0).withNano(0))
         return ldt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    }
+
+    /** 编辑已有备忘时，「设置提醒」下方的快捷延期：写入数据库并重排闹钟，同时把表单里的日期/时间同步成新值。 */
+    fun snoozeRemind(days: Int) {
+        val base = existing ?: return
+        if (base.remindAt == null) return
+        scope.launch {
+            runCatching { ReminderActions.snooze(context.applicationContext, base.id, days) }
+                .onSuccess { newAt ->
+                    if (newAt == null) {
+                        toast.show("这条备忘没有提醒时间", ToastType.ERROR)
+                        return@onSuccess
+                    }
+                    val dt = LocalDateTime.ofInstant(Instant.ofEpochMilli(newAt), ZoneId.systemDefault())
+                    remindDate = dt.toLocalDate()
+                    remindTime = dt.toLocalTime().withSecond(0).withNano(0)
+                    existing = base.copy(remindAt = newAt)
+                    val whenText = if (allDay) "${dt.format(fullDateFormatter)} 全天"
+                    else "${dt.format(fullDateFormatter)} ${dt.toLocalTime().format(timeFormatter)}"
+                    toast.show("已延期${days}天，提醒时间改为 $whenText", ToastType.SUCCESS)
+                }
+                .onFailure { toast.show("延期失败：${it.message ?: "未知错误"}", ToastType.ERROR) }
+        }
     }
 
     fun doSave() {
@@ -433,6 +459,28 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
                                     colors = accentSwitchColors(),
                                 )
                             }
+                            // 已有提醒的备忘：在「设置提醒」下面直接提供延期快捷按钮
+                            if (remindEnabled && existing?.remindAt != null && existing?.isDone == false) {
+                                Spacer(Modifier.height(8.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    listOf(
+                                        ReminderActions.SNOOZE_DAYS_SHORT to "延期7天",
+                                        ReminderActions.SNOOZE_DAYS_LONG to "延期30天",
+                                    ).forEach { (days, label) ->
+                                        OutlinedButton(
+                                            onClick = { snoozeRemind(days) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(40.dp),
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, ToolboxColors.AccentLine),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                        ) {
+                                            Text(text = label, color = ToolboxColors.Accent, fontSize = 14.sp)
+                                        }
+                                    }
+                                }
+                            }
                             if (remindEnabled) {
                                 Spacer(Modifier.height(10.dp))
                                 HorizontalDivider(color = ToolboxColors.BorderSoft)
@@ -455,6 +503,7 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
                                         .clickable { openDatePicker() }
                                         .padding(vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -475,6 +524,7 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
                                             .clickable { openTimePicker() }
                                             .padding(vertical = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically,

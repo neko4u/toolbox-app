@@ -162,6 +162,7 @@ private fun UpcomingCard(memo: MemoEntity, today: LocalDate, onClick: () -> Unit
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = ToolboxColors.BgPrimary),

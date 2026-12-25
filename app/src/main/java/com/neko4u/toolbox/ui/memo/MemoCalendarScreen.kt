@@ -333,6 +333,7 @@ private fun DayMemoRow(memo: MemoEntity, onClick: () -> Unit) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(containerColor = ToolboxColors.BgPrimary),
@@ -425,6 +426,7 @@ private fun YearView(
                         Card(
                             modifier = Modifier
                                 .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
                                 .clickable { onPickMonth(month) },
                             shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(
