@@ -7,6 +7,7 @@ import com.neko4u.toolbox.data.db.MemoEntity
 import com.neko4u.toolbox.data.db.MemoTagCrossRef
 import com.neko4u.toolbox.data.db.MemoTagName
 import com.neko4u.toolbox.data.db.TagEntity
+import com.neko4u.toolbox.data.db.TagUsage
 import kotlinx.coroutines.flow.Flow
 import java.time.Instant
 import java.time.LocalDate
@@ -110,6 +111,68 @@ class ToolboxRepository(private val db: AppDatabase) {
                 )
             )
         }
+    }
+
+    // ---------------- 分类 / 标签管理 ----------------
+
+    suspend fun addCategory(name: String, colorHex: String): Long {
+        val n = validateName(name, "分类")
+        if (categoryDao.countActiveByName(n) > 0) throw IllegalArgumentException("已有同名分类")
+        return categoryDao.insertOne(
+            CategoryEntity(name = n, colorHex = colorHex, sortOrder = categoryDao.maxSortOrder() + 1)
+        )
+    }
+
+    suspend fun updateCategory(id: Long, name: String, colorHex: String) {
+        val cur = categoryDao.getById(id) ?: throw IllegalArgumentException("分类不存在")
+        val n = validateName(name, "分类")
+        if (n != cur.name && categoryDao.countActiveByName(n) > 0) throw IllegalArgumentException("已有同名分类")
+        categoryDao.update(cur.copy(name = n, colorHex = colorHex))
+    }
+
+    /** 删除分类（软删，参与云同步）；该分类下的备忘变成未分类，备忘本身不删。 */
+    suspend fun deleteCategory(id: Long) {
+        db.withTransaction {
+            categoryDao.softDelete(id)
+            memoDao.clearCategory(id, System.currentTimeMillis())
+        }
+    }
+
+    fun observeTagUsage(): Flow<List<TagUsage>> = tagDao.observeUsage()
+
+    suspend fun addTag(name: String): Long {
+        val n = validateName(name, "标签")
+        if (tagDao.findIdByName(n) != null) throw IllegalArgumentException("已有同名标签")
+        return tagDao.insert(TagEntity(name = n, sortOrder = tagDao.maxSortOrder() + 1))
+    }
+
+    /** 标签拖动排序：按传入顺序写 sortOrder。 */
+    suspend fun reorderTags(orderedIds: List<Long>) {
+        db.withTransaction {
+            orderedIds.forEachIndexed { index, id -> tagDao.setSortOrder(id, index) }
+        }
+    }
+
+    /** 标签改名：memo_tag 按 tagId 关联，所以所有用到它的备忘自动变成新名字。 */
+    suspend fun renameTag(id: Long, newName: String) {
+        val cur = tagDao.getById(id) ?: throw IllegalArgumentException("标签不存在")
+        val n = validateName(newName, "标签")
+        if (n == cur.name) return
+        val other = tagDao.findIdByName(n)
+        if (other != null && other != id) throw IllegalArgumentException("已有同名标签")
+        tagDao.rename(id, n)
+    }
+
+    /** 删除标签：memo_tag 外键级联删除，关联的备忘自动摘掉这个标签。 */
+    suspend fun deleteTag(id: Long) {
+        tagDao.deleteById(id)
+    }
+
+    private fun validateName(raw: String, what: String): String {
+        val n = raw.trim()
+        if (n.isEmpty()) throw IllegalArgumentException("${what}名不能为空")
+        if (n.length > 16) throw IllegalArgumentException("${what}名最多 16 个字")
+        return n
     }
 
     // ---------------- 云同步数据访问 ----------------

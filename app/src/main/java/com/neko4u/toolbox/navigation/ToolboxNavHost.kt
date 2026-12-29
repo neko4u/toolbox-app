@@ -30,6 +30,7 @@ import com.neko4u.toolbox.ui.home.HomeScreen
 import com.neko4u.toolbox.ui.memo.MemoCalendarScreen
 import com.neko4u.toolbox.ui.memo.MemoEditScreen
 import com.neko4u.toolbox.ui.memo.MemoListScreen
+import com.neko4u.toolbox.ui.memo.MemoManageScreen
 import com.neko4u.toolbox.ui.memo.MemoUpcomingScreen
 import com.neko4u.toolbox.ui.theme.ToolboxColors
 
@@ -64,6 +65,7 @@ fun ToolboxRoot() {
                         onBack = { nav.popBackStack() },
                         onOpenCalendar = { nav.navigate("memo/calendar") },
                         onOpenUpcoming = { nav.navigate("memo/upcoming") },
+                        onOpenManage = { nav.navigate("memo/manage") },
                         onNewMemo = { nav.navigate("memo/edit?memoId=-1") },
                         onOpenMemo = { id -> nav.navigate("memo/edit?memoId=$id") },
                     )
@@ -91,6 +93,9 @@ fun ToolboxRoot() {
                         onBack = { nav.popBackStack() },
                         onOpenMemo = { id -> nav.navigate("memo/edit?memoId=$id") },
                     )
+                }
+                composable("memo/manage") {
+                    MemoManageScreen(onBack = { nav.popBackStack() })
                 }
                 composable("account") {
                     AccountScreen(

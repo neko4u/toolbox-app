@@ -42,6 +42,8 @@ data class CategoryEntity(
 data class TagEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
+    /** 标签自定义排序（管理页拖动排序后写入；小的在前）。 */
+    val sortOrder: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
 )
 

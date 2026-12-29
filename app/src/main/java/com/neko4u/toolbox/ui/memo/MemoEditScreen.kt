@@ -113,6 +113,7 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showExactDialog by remember { mutableStateOf(false) }
     var showRecognize by remember { mutableStateOf(false) }
+    var isDoneState by remember { mutableStateOf(false) }
     // 本次编辑里已经点过「同步到系统闹钟」的那组（时间|标题）；改时间/标题后会重新允许同步，避免重复点把同一条闹钟建两遍
     var clockSyncedKey by remember { mutableStateOf<String?>(null) }
 
@@ -132,6 +133,7 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
                 selectedTags = repo.tagNamesForMemo(m.id)
                 remindEnabled = m.remindAt != null
                 allDay = m.allDay
+                isDoneState = m.isDone
                 m.remindAt?.let { ms ->
                     val dt = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), ZoneId.systemDefault())
                     remindDate = dt.toLocalDate()
@@ -183,6 +185,20 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
         }
     }
 
+    /** 编辑已有备忘时，切换「已处理 / 待处理」：立即生效（取消/恢复闹钟），并同步到页面状态。 */
+    fun toggleDoneInEditor(done: Boolean) {
+        val base = existing ?: return
+        scope.launch {
+            runCatching { ReminderActions.markDone(context.applicationContext, base.id, done) }
+                .onSuccess {
+                    isDoneState = done
+                    existing = base.copy(isDone = done)
+                    toast.show(if (done) "已标记为已处理" else "已恢复为待处理", ToastType.SUCCESS)
+                }
+                .onFailure { toast.show("操作失败：${it.message ?: "未知错误"}", ToastType.ERROR) }
+        }
+    }
+
     fun doSave() {
         val t = title.trim()
         if (t.isEmpty()) {
@@ -198,6 +214,7 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
                 content = content.trim(),
                 remindAt = remindAt,
                 allDay = remindEnabled && allDay,
+                isDone = isDoneState,
                 categoryId = categoryId,
             )
         } else {
@@ -206,6 +223,7 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
                 content = content.trim(),
                 remindAt = remindAt,
                 allDay = remindEnabled && allDay,
+                isDone = isDoneState,
                 categoryId = categoryId,
             )
         }
@@ -435,6 +453,39 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
                         Spacer(Modifier.width(8.dp))
                         TextButton(onClick = { addTag() }) {
                             Text(text = "添加", color = ToolboxColors.Accent, fontSize = 14.sp)
+                        }
+                    }
+
+                    if (isEditing) {
+                        SectionLabel("状态")
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = ToolboxColors.BgPrimary),
+                            border = BorderStroke(1.dp, ToolboxColors.BorderSoft),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (isDoneState) "已处理" else "待处理",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = ToolboxColors.TextPrimary,
+                                    )
+                                    Text(
+                                        text = if (isDoneState) "已处理：到点不再提醒，列表里靠后并变灰" else "打开右侧开关可标记为已处理",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = ToolboxColors.TextMuted,
+                                    )
+                                }
+                                Switch(
+                                    checked = isDoneState,
+                                    onCheckedChange = { toggleDoneInEditor(it) },
+                                    colors = accentSwitchColors(),
+                                )
+                            }
                         }
                     }
 

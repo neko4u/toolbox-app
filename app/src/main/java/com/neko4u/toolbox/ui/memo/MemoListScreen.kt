@@ -25,11 +25,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -43,12 +45,16 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -76,6 +82,7 @@ import com.neko4u.toolbox.ui.rememberRepository
 import com.neko4u.toolbox.ui.theme.ToolboxColors
 import kotlinx.coroutines.launch
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -86,6 +93,7 @@ fun MemoListScreen(
     onBack: () -> Unit,
     onOpenCalendar: () -> Unit,
     onOpenUpcoming: () -> Unit,
+    onOpenManage: () -> Unit,
     onNewMemo: () -> Unit,
     onOpenMemo: (Long) -> Unit,
 ) {
@@ -113,6 +121,18 @@ fun MemoListScreen(
     val categoryById = categories.associateBy { it.id }
     val tagsByMemo = memoTagNames.groupBy({ it.memoId }, { it.name })
 
+    // 标记已处理 / 恢复为待处理（长按菜单、右滑共用）
+    fun toggleDone(memo: MemoEntity) {
+        val target = !memo.isDone
+        scope.launch {
+            runCatching { ReminderActions.markDone(app.applicationContext, memo.id, target) }
+                .onSuccess {
+                    toast.show(if (target) "已标记为已处理" else "已恢复为待处理", ToastType.SUCCESS)
+                }
+                .onFailure { toast.show("操作失败：${it.message ?: "未知错误"}", ToastType.ERROR) }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -139,6 +159,13 @@ fun MemoListScreen(
                     color = ToolboxColors.TextPrimary,
                 )
                 Spacer(Modifier.weight(1f))
+                IconButton(onClick = onOpenManage) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = "管理分类/标签",
+                        tint = ToolboxColors.Accent,
+                    )
+                }
                 IconButton(onClick = onOpenCalendar) {
                     Icon(
                         imageVector = Icons.Filled.DateRange,
@@ -243,6 +270,7 @@ fun MemoListScreen(
                                 tags = tagsByMemo[memo.id].orEmpty(),
                                 onClick = { onOpenMemo(memo.id) },
                                 onLongClick = { menuMemo = memo },
+                                onSwipeDone = { toggleDone(memo) },
                             )
                         }
                     }
@@ -289,14 +317,7 @@ fun MemoListScreen(
                 TextButton(
                     onClick = {
                         menuMemo = null
-                        val target = !memo.isDone
-                        scope.launch {
-                            runCatching { ReminderActions.markDone(app.applicationContext, memo.id, target) }
-                                .onSuccess {
-                                    toast.show(if (target) "已标记为已处理" else "已恢复为待处理", ToastType.SUCCESS)
-                                }
-                                .onFailure { toast.show("操作失败：${it.message ?: "未知错误"}", ToastType.ERROR) }
-                        }
+                        toggleDone(memo)
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -443,7 +464,7 @@ private fun EmptyMemoState(hasFilter: Boolean, searching: Boolean = false) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun MemoCard(
     memo: MemoEntity,
@@ -451,29 +472,74 @@ private fun MemoCard(
     tags: List<String>,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onSwipeDone: () -> Unit,
 ) {
     val now = System.currentTimeMillis()
     // 已过提醒时间且未处理 → 红色指示；全天备忘以当天结束（次日 0 点）为界
     val overdue = !memo.isDone && memo.remindAt != null &&
         (if (memo.allDay) memo.remindAt + DAY_MS <= now else memo.remindAt <= now)
+    val doneBg = Color(0xFFF0F2F5)
+    val doneBadgeBg = Color(0xFFE2E6EC)
 
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (memo.isDone) ToolboxColors.BgPrimary.copy(alpha = 0.72f) else ToolboxColors.BgPrimary
-        ),
-        border = BorderStroke(1.dp, ToolboxColors.BorderSoft),
-    ) {
+    key(memo.id, memo.isDone) {
+        // 右滑（StartToEnd）→ 标记已处理 / 恢复为待处理；返回 false 让卡片回弹，不做划走删除
+        val dismissState = rememberSwipeToDismissBoxState(
+            confirmValueChange = { value ->
+                if (value == SwipeToDismissBoxValue.StartToEnd) onSwipeDone()
+                false
+            },
+            positionalThreshold = { total -> total * 0.28f },
+        )
+        SwipeToDismissBox(
+            state = dismissState,
+            modifier = Modifier.fillMaxWidth(),
+            enableDismissFromStartToEnd = true,
+            enableDismissFromEndToStart = false,
+            backgroundContent = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (memo.isDone) doneBadgeBg else ToolboxColors.AccentLight),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = if (memo.isDone) ToolboxColors.TextSecondary else ToolboxColors.Accent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (memo.isDone) "恢复为待处理" else "标记已处理",
+                            fontSize = 13.sp,
+                            color = if (memo.isDone) ToolboxColors.TextSecondary else ToolboxColors.Accent,
+                        )
+                    }
+                }
+            },
+        ) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (memo.isDone) doneBg else ToolboxColors.BgPrimary
+                ),
+                border = BorderStroke(1.dp, if (memo.isDone) Color(0xFFE4E7EC) else ToolboxColors.BorderSoft),
+            ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = memo.title,
                     style = MaterialTheme.typography.titleMedium,
-                    color = if (memo.isDone) ToolboxColors.TextSecondary else ToolboxColors.TextPrimary,
+                    color = if (memo.isDone) ToolboxColors.TextMuted else ToolboxColors.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -486,7 +552,7 @@ private fun MemoCard(
                         color = ToolboxColors.TextMuted,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(ToolboxColors.BgTertiary)
+                            .background(doneBadgeBg)
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
@@ -525,7 +591,7 @@ private fun MemoCard(
                                 modifier = Modifier
                                     .size(6.dp)
                                     .clip(CircleShape)
-                                    .background(parseHexColor(category.colorHex))
+                                    .background(parseHexColor(category.colorHex).copy(alpha = if (memo.isDone) 0.4f else 1f))
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
@@ -539,10 +605,10 @@ private fun MemoCard(
                         Text(
                             text = tag,
                             fontSize = 11.sp,
-                            color = ToolboxColors.TextSecondary,
+                            color = if (memo.isDone) ToolboxColors.TextMuted else ToolboxColors.TextSecondary,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(ToolboxColors.BgTertiary)
+                                .background(if (memo.isDone) doneBadgeBg else ToolboxColors.BgTertiary)
                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                     }
@@ -556,14 +622,23 @@ private fun MemoCard(
                 }
             }
         }
+            }
+        }
     }
 }
 
 private val dateTimeFormatter = DateTimeFormatter.ofPattern("M月d日 HH:mm")
 private val dateFormatter = DateTimeFormatter.ofPattern("M月d日")
+private val yearDateTimeFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日 HH:mm")
+private val yearDateFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日")
 private const val DAY_MS = 86_400_000L
 
 private fun formatRemind(remindAt: Long, allDay: Boolean): String {
     val dt = LocalDateTime.ofInstant(Instant.ofEpochMilli(remindAt), ZoneId.systemDefault())
-    return if (allDay) "${dt.format(dateFormatter)} 全天" else dt.format(dateTimeFormatter)
+    val sameYear = dt.year == LocalDate.now().year
+    return if (allDay) {
+        "${dt.format(if (sameYear) dateFormatter else yearDateFormatter)} 全天"
+    } else {
+        dt.format(if (sameYear) dateTimeFormatter else yearDateTimeFormatter)
+    }
 }
