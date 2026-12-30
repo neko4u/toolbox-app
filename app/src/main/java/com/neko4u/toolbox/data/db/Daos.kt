@@ -57,6 +57,9 @@ interface MemoDao {
     @Query("UPDATE memo SET remindAt = :remindAt, updatedAt = :now WHERE id = :id")
     suspend fun setRemindAt(id: Long, remindAt: Long, now: Long)
 
+    @Query("UPDATE memo SET categoryId = :categoryId, updatedAt = :now WHERE id = :id")
+    suspend fun setCategory(id: Long, categoryId: Long?, now: Long)
+
     /** 删除分类时：该分类下的备忘变为「未分类」。 */
     @Query("UPDATE memo SET categoryId = NULL, updatedAt = :now WHERE categoryId = :categoryId")
     suspend fun clearCategory(categoryId: Long, now: Long)

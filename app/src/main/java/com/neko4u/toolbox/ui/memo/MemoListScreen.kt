@@ -60,6 +60,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -117,8 +118,10 @@ fun MemoListScreen(
     val scope = rememberCoroutineScope()
     var menuMemo by remember { mutableStateOf<MemoEntity?>(null) }
     var deleteTarget by remember { mutableStateOf<MemoEntity?>(null) }
-    // 当前右滑露出操作按钮的备忘（同一时刻只露一条）
+    // 当前左滑露出操作按钮的备忘（同一时刻只露一条）
     var revealedId by remember { mutableStateOf<Long?>(null) }
+    // 左滑「设置分类」/ 长按菜单「设置分类」的目标
+    var categoryTarget by remember { mutableStateOf<MemoEntity?>(null) }
     val sessionInfo by app.syncManager.session.info.collectAsStateWithLifecycle()
 
     // 进入列表时，如果上次有改动没传上去（网络失败），自动重试一次；仍失败则顶部提示条会显示
@@ -135,7 +138,7 @@ fun MemoListScreen(
     val categoryById = categories.associateBy { it.id }
     val tagsByMemo = memoTagNames.groupBy({ it.memoId }, { it.name })
 
-    // 标记已处理 / 恢复为待处理（长按菜单、右滑共用）
+    // 标记已处理 / 恢复为待处理（长按菜单、左滑按钮共用）
     fun toggleDone(memo: MemoEntity) {
         val target = !memo.isDone
         scope.launch {
@@ -144,6 +147,21 @@ fun MemoListScreen(
                     toast.show(if (target) "已标记为已处理" else "已恢复为待处理", ToastType.SUCCESS)
                 }
                 .onFailure { toast.show("操作失败：${it.message ?: "未知错误"}", ToastType.ERROR) }
+        }
+    }
+
+    // 快捷设置分类（左滑按钮 / 长按菜单共用）：选完立刻写库并同步
+    fun applyCategory(memo: MemoEntity, categoryId: Long?) {
+        categoryTarget = null
+        if (memo.categoryId == categoryId) return
+        scope.launch {
+            runCatching { repo.setMemoCategory(memo.id, categoryId) }
+                .onSuccess {
+                    val name = if (categoryId == null) "未分类" else categoryById[categoryId]?.name ?: ""
+                    toast.show("已设置分类：$name", ToastType.SUCCESS)
+                    app.syncManager.pushQuietly()
+                }
+                .onFailure { toast.show("设置分类失败：${it.message ?: "未知错误"}", ToastType.ERROR) }
         }
     }
 
@@ -327,6 +345,10 @@ fun MemoListScreen(
                                     revealedId = if (open) memo.id else if (revealedId == memo.id) null else revealedId
                                 },
                                 onAction = { toggleDone(memo) },
+                                onSetCategory = {
+                                    revealedId = null
+                                    categoryTarget = memo
+                                },
                             )
                         }
                     }
@@ -413,6 +435,15 @@ fun MemoListScreen(
                 TextButton(
                     onClick = {
                         menuMemo = null
+                        categoryTarget = memo
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("设置分类", color = ToolboxColors.TextPrimary, fontSize = 15.sp)
+                }
+                TextButton(
+                    onClick = {
+                        menuMemo = null
                         onOpenMemo(memo.id)
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -430,6 +461,62 @@ fun MemoListScreen(
                 }
             }
         }
+    }
+
+    // 快捷设置分类弹窗
+    categoryTarget?.let { memo ->
+        AlertDialog(
+            onDismissRequest = { categoryTarget = null },
+            containerColor = ToolboxColors.BgPrimary,
+            shape = RoundedCornerShape(14.dp),
+            title = { Text("设置分类", color = ToolboxColors.TextPrimary) },
+            text = {
+                Column {
+                    Text(
+                        text = memo.title,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ToolboxColors.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
+                    TextButton(
+                        onClick = { applyCategory(memo, null) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "未分类",
+                            color = if (memo.categoryId == null) ToolboxColors.Accent else ToolboxColors.TextPrimary,
+                            fontSize = 15.sp,
+                        )
+                    }
+                    categories.forEach { c ->
+                        TextButton(
+                            onClick = { applyCategory(memo, c.id) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(parseHexColor(c.colorHex)),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = c.name,
+                                color = if (memo.categoryId == c.id) ToolboxColors.Accent else ToolboxColors.TextPrimary,
+                                fontSize = 15.sp,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { categoryTarget = null }) {
+                    Text("取消", color = ToolboxColors.TextSecondary)
+                }
+            },
+        )
     }
 
     // 删除二次确认
@@ -531,6 +618,7 @@ private fun MemoCard(
     onLongClick: () -> Unit,
     onRevealChange: (Boolean) -> Unit,
     onAction: () -> Unit,
+    onSetCategory: () -> Unit,
 ) {
     val now = System.currentTimeMillis()
     // 已过提醒时间且未处理 → 红色指示；全天备忘以当天结束（次日 0 点）为界
@@ -539,15 +627,20 @@ private fun MemoCard(
     val doneBg = Color(0xFFF0F2F5)
     val doneBadgeBg = Color(0xFFE2E6EC)
 
-    // 右滑露出左侧操作按钮：卡片跟随手指右滑，左边滑出固定宽度的「已处理 / 恢复」按钮，
-    // 松手超过一半就停在露出状态，点按钮才真正执行；点卡片或其他位置收起。
-    val actionWidth = 96.dp
+    // 左滑露出右侧操作按钮（主流列表滑动操作）：卡片跟随手指左移，右侧滑出「设置分类 / 已处理」两个按钮；
+    // 松手超过一半就停在露出状态，点按钮才真正执行；右滑或点卡片收起。
+    val itemWidth = 88.dp
+    val actionWidth = itemWidth * 2
     val actionPx = with(LocalDensity.current) { actionWidth.toPx() }
     var offsetX by remember(memo.id) { mutableFloatStateOf(0f) }
     var dragging by remember(memo.id) { mutableStateOf(false) }
+    // pointerInput 的协程只在 memo.id 变化时重启，闭包里的 revealed / 回调会停留在首次组合时的旧值；
+    // 用 rememberUpdatedState 读取最新值，否则「已露出后再右滑收起」判断不到当前状态（不会收起）。
+    val currentRevealed by rememberUpdatedState(revealed)
+    val currentOnRevealChange by rememberUpdatedState(onRevealChange)
     LaunchedEffect(revealed, dragging) {
         if (!dragging) {
-            val target = if (revealed) actionPx else 0f
+            val target = if (revealed) -actionPx else 0f
             if (offsetX != target) {
                 animate(initialValue = offsetX, targetValue = target, animationSpec = tween(180)) { value, _ ->
                     offsetX = value
@@ -557,37 +650,72 @@ private fun MemoCard(
     }
 
     Box(modifier = Modifier.fillMaxWidth()) {
-        // 底层操作按钮（靠左，被卡片盖住，右滑后露出）
+        // 底层操作按钮（靠右，被卡片盖住，左滑后露出）
         Box(
             modifier = Modifier.matchParentSize(),
-            contentAlignment = Alignment.CenterStart,
+            contentAlignment = Alignment.CenterEnd,
         ) {
-            Box(
+            Row(
                 modifier = Modifier
                     .fillMaxHeight()
                     .width(actionWidth)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (memo.isDone) Color(0xFF8E9AAB) else ToolboxColors.Accent)
-                    .clickable {
-                        onRevealChange(false)
-                        onAction()
-                    },
-                contentAlignment = Alignment.Center,
+                    .clip(RoundedCornerShape(14.dp)),
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = if (memo.isDone) "恢复" else "已处理",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color.White,
-                    )
+                // 设置分类
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .background(Color(0xFF2F9E63))
+                        .clickable {
+                            onRevealChange(false)
+                            onSetCategory()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = Icons.Filled.Settings,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "设置分类",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White,
+                        )
+                    }
+                }
+                // 已处理 / 恢复
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .background(if (memo.isDone) Color(0xFF8E9AAB) else ToolboxColors.Accent)
+                        .clickable {
+                            onRevealChange(false)
+                            onAction()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = if (memo.isDone) "恢复" else "已处理",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White,
+                        )
+                    }
                 }
             }
         }
@@ -600,16 +728,16 @@ private fun MemoCard(
                         onDragStart = { dragging = true },
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
-                            offsetX = (offsetX + dragAmount).coerceIn(0f, actionPx)
+                            offsetX = (offsetX + dragAmount).coerceIn(-actionPx, 0f)
                         },
                         onDragEnd = {
                             dragging = false
-                            val open = offsetX > actionPx / 2f
-                            if (open != revealed) onRevealChange(open)
+                            val open = offsetX < -actionPx / 2f
+                            if (open != currentRevealed) currentOnRevealChange(open)
                         },
                         onDragCancel = {
                             dragging = false
-                            offsetX = if (revealed) actionPx else 0f
+                            offsetX = if (currentRevealed) -actionPx else 0f
                         },
                     )
                 }

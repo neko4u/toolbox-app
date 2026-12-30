@@ -80,6 +80,11 @@ class ToolboxRepository(private val db: AppDatabase) {
         memoDao.setDone(id, done, System.currentTimeMillis())
     }
 
+    /** 快捷设置/清除单条备忘的分类（categoryId = null 表示未分类）。 */
+    suspend fun setMemoCategory(id: Long, categoryId: Long?) {
+        memoDao.setCategory(id, categoryId, System.currentTimeMillis())
+    }
+
     /**
      * 延期提醒：从原提醒时间顺延 days 天；若已过期，则从今天起往后 days 天的同一时刻（保留原来的时:分）。
      * 返回新的提醒时间；没有提醒时间或备忘不存在返回 null。
