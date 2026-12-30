@@ -138,6 +138,13 @@ class ToolboxRepository(private val db: AppDatabase) {
         }
     }
 
+    /** 分类拖动排序：按传入顺序写 sortOrder（小的在前，列表 chips 与编辑页都按此顺序）。 */
+    suspend fun reorderCategories(orderedIds: List<Long>) {
+        db.withTransaction {
+            orderedIds.forEachIndexed { index, id -> categoryDao.setSortOrder(id, index + 1) }
+        }
+    }
+
     fun observeTagUsage(): Flow<List<TagUsage>> = tagDao.observeUsage()
 
     suspend fun addTag(name: String): Long {

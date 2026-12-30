@@ -114,6 +114,8 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
     var showExactDialog by remember { mutableStateOf(false) }
     var showRecognize by remember { mutableStateOf(false) }
     var isDoneState by remember { mutableStateOf(false) }
+    // 保存防抖：连点「保存」只落库一次，避免重复插入两条备忘
+    var saving by remember { mutableStateOf(false) }
     // 本次编辑里已经点过「同步到系统闹钟」的那组（时间|标题）；改时间/标题后会重新允许同步，避免重复点把同一条闹钟建两遍
     var clockSyncedKey by remember { mutableStateOf<String?>(null) }
 
@@ -200,11 +202,13 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
     }
 
     fun doSave() {
+        if (saving) return
         val t = title.trim()
         if (t.isEmpty()) {
             toast.show("请填写标题", ToastType.ERROR)
             return
         }
+        saving = true
         val remindAt = if (remindEnabled) computeRemindAt() else null
         val past = remindAt != null && remindAt <= System.currentTimeMillis()
         val base = existing
@@ -253,7 +257,10 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
                     (context.applicationContext as? ToolboxApplication)?.syncManager?.pushQuietly()
                     onBack()
                 }
-                .onFailure { toast.show("保存失败：${it.message ?: "未知错误"}", ToastType.ERROR) }
+                .onFailure {
+                    saving = false
+                    toast.show("保存失败：${it.message ?: "未知错误"}", ToastType.ERROR)
+                }
         }
     }
 
@@ -474,11 +481,6 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
                                         style = MaterialTheme.typography.titleMedium,
                                         color = ToolboxColors.TextPrimary,
                                     )
-                                    Text(
-                                        text = if (isDoneState) "已处理：到点不再提醒，列表里靠后并变灰" else "打开右侧开关可标记为已处理",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = ToolboxColors.TextMuted,
-                                    )
                                 }
                                 Switch(
                                     checked = isDoneState,
@@ -633,6 +635,7 @@ fun MemoEditScreen(memoId: Long, onBack: () -> Unit) {
                         }
                         Button(
                             onClick = { requestSave() },
+                            enabled = !saving,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(52.dp),

@@ -1,16 +1,20 @@
 package com.neko4u.toolbox.ui.memo
 
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,6 +34,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -45,16 +50,13 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,7 +66,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -111,6 +117,14 @@ fun MemoListScreen(
     val scope = rememberCoroutineScope()
     var menuMemo by remember { mutableStateOf<MemoEntity?>(null) }
     var deleteTarget by remember { mutableStateOf<MemoEntity?>(null) }
+    // 当前右滑露出操作按钮的备忘（同一时刻只露一条）
+    var revealedId by remember { mutableStateOf<Long?>(null) }
+    val sessionInfo by app.syncManager.session.info.collectAsStateWithLifecycle()
+
+    // 进入列表时，如果上次有改动没传上去（网络失败），自动重试一次；仍失败则顶部提示条会显示
+    LaunchedEffect(Unit) {
+        if (sessionInfo.loggedIn && sessionInfo.pendingPush) app.syncManager.retryPendingPush()
+    }
 
     // 搜索：按空白拆成多个关键词（空格 = 逻辑「+」，全部命中才算命中）；每个词在标题或内容里包含即可（忽略大小写）
     val tokens = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
@@ -251,6 +265,41 @@ fun MemoListScreen(
 
             Spacer(Modifier.height(10.dp))
 
+            // 上传失败提示条：登录态下本地改动没传上云端时显示，点一下重试
+            if (sessionInfo.loggedIn && sessionInfo.pendingError.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFFFFF1E0))
+                        .clickable { app.syncManager.retryPendingPush() }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = null,
+                        tint = Color(0xFFB26A00),
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = sessionInfo.pendingError,
+                        fontSize = 13.sp,
+                        color = Color(0xFF8A5200),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "重试",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = ToolboxColors.Accent,
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -268,9 +317,16 @@ fun MemoListScreen(
                                 memo = memo,
                                 category = memo.categoryId?.let { categoryById[it] },
                                 tags = tagsByMemo[memo.id].orEmpty(),
+                                revealed = revealedId == memo.id,
                                 onClick = { onOpenMemo(memo.id) },
-                                onLongClick = { menuMemo = memo },
-                                onSwipeDone = { toggleDone(memo) },
+                                onLongClick = {
+                                    revealedId = null
+                                    menuMemo = memo
+                                },
+                                onRevealChange = { open ->
+                                    revealedId = if (open) memo.id else if (revealedId == memo.id) null else revealedId
+                                },
+                                onAction = { toggleDone(memo) },
                             )
                         }
                     }
@@ -464,15 +520,17 @@ private fun EmptyMemoState(hasFilter: Boolean, searching: Boolean = false) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MemoCard(
     memo: MemoEntity,
     category: CategoryEntity?,
     tags: List<String>,
+    revealed: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    onSwipeDone: () -> Unit,
+    onRevealChange: (Boolean) -> Unit,
+    onAction: () -> Unit,
 ) {
     val now = System.currentTimeMillis()
     // 已过提醒时间且未处理 → 红色指示；全天备忘以当天结束（次日 0 点）为界
@@ -481,59 +539,91 @@ private fun MemoCard(
     val doneBg = Color(0xFFF0F2F5)
     val doneBadgeBg = Color(0xFFE2E6EC)
 
-    key(memo.id, memo.isDone) {
-        // 右滑（StartToEnd）→ 标记已处理 / 恢复为待处理；返回 false 让卡片回弹，不做划走删除
-        val dismissState = rememberSwipeToDismissBoxState(
-            confirmValueChange = { value ->
-                if (value == SwipeToDismissBoxValue.StartToEnd) onSwipeDone()
-                false
-            },
-            positionalThreshold = { total -> total * 0.28f },
-        )
-        SwipeToDismissBox(
-            state = dismissState,
-            modifier = Modifier.fillMaxWidth(),
-            enableDismissFromStartToEnd = true,
-            enableDismissFromEndToStart = false,
-            backgroundContent = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (memo.isDone) doneBadgeBg else ToolboxColors.AccentLight),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = null,
-                            tint = if (memo.isDone) ToolboxColors.TextSecondary else ToolboxColors.Accent,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (memo.isDone) "恢复为待处理" else "标记已处理",
-                            fontSize = 13.sp,
-                            color = if (memo.isDone) ToolboxColors.TextSecondary else ToolboxColors.Accent,
-                        )
-                    }
+    // 右滑露出左侧操作按钮：卡片跟随手指右滑，左边滑出固定宽度的「已处理 / 恢复」按钮，
+    // 松手超过一半就停在露出状态，点按钮才真正执行；点卡片或其他位置收起。
+    val actionWidth = 96.dp
+    val actionPx = with(LocalDensity.current) { actionWidth.toPx() }
+    var offsetX by remember(memo.id) { mutableFloatStateOf(0f) }
+    var dragging by remember(memo.id) { mutableStateOf(false) }
+    LaunchedEffect(revealed, dragging) {
+        if (!dragging) {
+            val target = if (revealed) actionPx else 0f
+            if (offsetX != target) {
+                animate(initialValue = offsetX, targetValue = target, animationSpec = tween(180)) { value, _ ->
+                    offsetX = value
                 }
-            },
+            }
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        // 底层操作按钮（靠左，被卡片盖住，右滑后露出）
+        Box(
+            modifier = Modifier.matchParentSize(),
+            contentAlignment = Alignment.CenterStart,
         ) {
-            Card(
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .fillMaxHeight()
+                    .width(actionWidth)
                     .clip(RoundedCornerShape(14.dp))
-                    .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (memo.isDone) doneBg else ToolboxColors.BgPrimary
-                ),
-                border = BorderStroke(1.dp, if (memo.isDone) Color(0xFFE4E7EC) else ToolboxColors.BorderSoft),
+                    .background(if (memo.isDone) Color(0xFF8E9AAB) else ToolboxColors.Accent)
+                    .clickable {
+                        onRevealChange(false)
+                        onAction()
+                    },
+                contentAlignment = Alignment.Center,
             ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (memo.isDone) "恢复" else "已处理",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White,
+                    )
+                }
+            }
+        }
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { translationX = offsetX }
+                .pointerInput(memo.id) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { dragging = true },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            offsetX = (offsetX + dragAmount).coerceIn(0f, actionPx)
+                        },
+                        onDragEnd = {
+                            dragging = false
+                            val open = offsetX > actionPx / 2f
+                            if (open != revealed) onRevealChange(open)
+                        },
+                        onDragCancel = {
+                            dragging = false
+                            offsetX = if (revealed) actionPx else 0f
+                        },
+                    )
+                }
+                .clip(RoundedCornerShape(14.dp))
+                .combinedClickable(
+                    onClick = { if (revealed) onRevealChange(false) else onClick() },
+                    onLongClick = onLongClick,
+                ),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = if (memo.isDone) doneBg else ToolboxColors.BgPrimary
+            ),
+            border = BorderStroke(1.dp, if (memo.isDone) Color(0xFFE4E7EC) else ToolboxColors.BorderSoft),
+        ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -624,7 +714,6 @@ private fun MemoCard(
         }
             }
         }
-    }
 }
 
 private val dateTimeFormatter = DateTimeFormatter.ofPattern("M月d日 HH:mm")

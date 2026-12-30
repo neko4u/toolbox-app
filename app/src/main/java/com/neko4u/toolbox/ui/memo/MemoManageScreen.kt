@@ -29,7 +29,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -74,9 +73,10 @@ private val CATEGORY_COLORS = listOf(
 )
 
 /**
- * 分类与标签管理：分类可新增 / 改名换色 / 删除（删除后该分类下备忘变为未分类）；
- * 标签可新增 / 改名 / 删除，并支持长按左侧 ≡ 拖动调整顺序（写 tag.sortOrder，编辑页的标签 chips 也按此顺序）。
- * 每次改动后静默 pushQuietly（分类墓碑随快照同步，标签随各备忘的 tags 数组同步）。
+ * 分类与标签管理：
+ * - 分类：新增 / 修改（改名换色） / 删除（该分类下备忘变为未分类） / 长按左侧 ≡ 拖动排序（写 category.sortOrder）
+ * - 标签：新增 / 修改（改名，所有关联备忘自动跟着变） / 删除（只从备忘上摘掉标签） / 长按左侧 ≡ 拖动排序（写 tag.sortOrder）
+ * 每次改动后静默 pushQuietly（分类墓碑与排序都随快照同步，标签随各备忘的 tags 数组同步）。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,18 +98,20 @@ fun MemoManageScreen(onBack: () -> Unit) {
     var deleteCategoryTarget by remember { mutableStateOf<CategoryEntity?>(null) }
     var saving by remember { mutableStateOf(false) }
 
-    // 标签新增/改名弹窗
+    // 标签新增/修改弹窗
     var showTagDialog by remember { mutableStateOf(false) }
     var tagTarget by remember { mutableStateOf<TagUsage?>(null) }
     var tagName by remember { mutableStateOf("") }
     var deleteTagTarget by remember { mutableStateOf<TagUsage?>(null) }
 
-    // 标签拖动排序
+    // 拖动排序（分类与标签共用一套：dragKey = "cat-<id>" / "tag-<id>"）
     val listState = rememberLazyListState()
+    var orderedCats by remember { mutableStateOf(categories) }
     var orderedTags by remember { mutableStateOf(tagUsage) }
-    var dragTagId by remember { mutableStateOf<Long?>(null) }
+    var dragKey by remember { mutableStateOf<String?>(null) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(tagUsage) { if (dragTagId == null) orderedTags = tagUsage }
+    LaunchedEffect(categories) { if (dragKey == null) orderedCats = categories }
+    LaunchedEffect(tagUsage) { if (dragKey == null) orderedTags = tagUsage }
 
     fun openCategoryDialog(target: CategoryEntity?) {
         categoryTarget = target
@@ -124,43 +126,57 @@ fun MemoManageScreen(onBack: () -> Unit) {
         showTagDialog = true
     }
 
-    fun onTagDragDelta(tagId: Long, dy: Float) {
-        val key = "tag-$tagId"
+    /** 根据拖动位移算出交换后的 id 顺序；没跨过目标行中心返回 null。 */
+    fun computeMovedIds(prefix: String, draggedId: Long, ids: List<Long>, dy: Float): List<Long>? {
+        val key = "$prefix-$draggedId"
         val info = listState.layoutInfo
-        val mine = info.visibleItemsInfo.firstOrNull { it.key == key } ?: return
+        val mine = info.visibleItemsInfo.firstOrNull { it.key == key } ?: return null
         dragOffsetY += dy
         val centerY = mine.offset + mine.size / 2f + dragOffsetY
-        val curIdx = orderedTags.indexOfFirst { it.id == tagId }
-        if (curIdx < 0) return
+        val curIdx = ids.indexOf(draggedId)
+        if (curIdx < 0) return null
         val targetInfo = info.visibleItemsInfo
-            .filter { it.key.toString().startsWith("tag-") && it.key != key }
+            .filter { it.key.toString().startsWith("$prefix-") && it.key != key }
             .minByOrNull { abs(it.offset + it.size / 2f - centerY) }
-            ?: return
-        val targetId = targetInfo.key.toString().removePrefix("tag-").toLongOrNull() ?: return
-        val targetIdx = orderedTags.indexOfFirst { it.id == targetId }
-        if (targetIdx < 0 || targetIdx == curIdx) return
-        // 拖过目标行中心才换位
+            ?: return null
+        val targetId = targetInfo.key.toString().removePrefix("$prefix-").toLongOrNull() ?: return null
+        val targetIdx = ids.indexOf(targetId)
+        if (targetIdx < 0 || targetIdx == curIdx) return null
         val targetCenter = targetInfo.offset + targetInfo.size / 2f
         val passed = if (targetIdx > curIdx) centerY > targetCenter else centerY < targetCenter
-        if (!passed) return
+        if (!passed) return null
         val delta = mine.offset - targetInfo.offset
-        orderedTags = orderedTags.toMutableList().apply { add(targetIdx, removeAt(curIdx)) }
         dragOffsetY += delta
+        return ids.toMutableList().apply { add(targetIdx, removeAt(curIdx)) }
     }
 
-    fun finishTagDrag(cancelled: Boolean) {
-        val ids = orderedTags.map { it.id }
-        dragTagId = null
+    fun finishDrag(prefix: String, cancelled: Boolean) {
+        dragKey = null
         dragOffsetY = 0f
-        if (cancelled) {
-            orderedTags = tagUsage
-            return
-        }
-        scope.launch {
-            runCatching {
-                repo.reorderTags(ids)
-                app.syncManager.pushQuietly()
-            }.onFailure { toast.show("保存排序失败：${it.message ?: "未知错误"}", ToastType.ERROR) }
+        if (prefix == "cat") {
+            if (cancelled) {
+                orderedCats = categories
+                return
+            }
+            val ids = orderedCats.map { it.id }
+            scope.launch {
+                runCatching {
+                    repo.reorderCategories(ids)
+                    app.syncManager.pushQuietly()
+                }.onFailure { toast.show("保存排序失败：${it.message ?: "未知错误"}", ToastType.ERROR) }
+            }
+        } else {
+            if (cancelled) {
+                orderedTags = tagUsage
+                return
+            }
+            val ids = orderedTags.map { it.id }
+            scope.launch {
+                runCatching {
+                    repo.reorderTags(ids)
+                    app.syncManager.pushQuietly()
+                }.onFailure { toast.show("保存排序失败：${it.message ?: "未知错误"}", ToastType.ERROR) }
+            }
         }
     }
 
@@ -196,61 +212,79 @@ fun MemoManageScreen(onBack: () -> Unit) {
             // ---------- 分类 ----------
             item(key = "cat-header") {
                 ManageSectionLabel("分类")
+                Text(
+                    text = "长按 ≡ 拖动排序",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ToolboxColors.TextMuted,
+                    modifier = Modifier.padding(bottom = 6.dp),
+                )
             }
-            item(key = "cat-card") {
+            if (orderedCats.isEmpty()) {
+                item(key = "cats-empty") {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = ToolboxColors.BgPrimary),
+                        border = BorderStroke(1.dp, ToolboxColors.BorderSoft),
+                    ) {
+                        Text(
+                            text = "还没有分类",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = ToolboxColors.TextMuted,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    }
+                }
+            }
+            itemsIndexed(orderedCats, key = { _, c -> "cat-${c.id}" }) { _, c ->
+                val dragging = dragKey == "cat-${c.id}"
+                val dragHandleModifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .pointerInput(c.id) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = {
+                                dragKey = "cat-${c.id}"
+                                dragOffsetY = 0f
+                            },
+                            onDrag = { change, amount ->
+                                change.consume()
+                                val moved = computeMovedIds("cat", c.id, orderedCats.map { it.id }, amount.y)
+                                if (moved != null) {
+                                    val map = orderedCats.associateBy { it.id }
+                                    orderedCats = moved.mapNotNull { map[it] }
+                                }
+                            },
+                            onDragEnd = { finishDrag("cat", false) },
+                            onDragCancel = { finishDrag("cat", true) },
+                        )
+                    }
+                CategoryRow(
+                    category = c,
+                    dragging = dragging,
+                    dragHandleModifier = dragHandleModifier,
+                    modifier = Modifier
+                        .zIndex(if (dragging) 1f else 0f)
+                        .graphicsLayer { translationY = if (dragging) dragOffsetY else 0f },
+                    onEdit = { openCategoryDialog(c) },
+                    onDelete = { deleteCategoryTarget = c },
+                )
+            }
+            item(key = "cat-add") {
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(containerColor = ToolboxColors.BgPrimary),
                     border = BorderStroke(1.dp, ToolboxColors.BorderSoft),
                 ) {
-                    Column {
-                        if (categories.isEmpty()) {
-                            Text(
-                                text = "还没有分类",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = ToolboxColors.TextMuted,
-                                modifier = Modifier.padding(16.dp),
-                            )
-                        }
-                        categories.forEachIndexed { index, c ->
-                            if (index > 0) HorizontalDivider(color = ToolboxColors.BorderSoft)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(parseHexColor(c.colorHex)),
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    text = c.name,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = ToolboxColors.TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(onClick = { openCategoryDialog(c) }) {
-                                    Text("修改", color = ToolboxColors.Accent, fontSize = 14.sp)
-                                }
-                                TextButton(onClick = { deleteCategoryTarget = c }) {
-                                    Text("删除", color = ToolboxColors.Danger, fontSize = 14.sp)
-                                }
-                            }
-                        }
-                        HorizontalDivider(color = ToolboxColors.BorderSoft)
-                        TextButton(
-                            onClick = { openCategoryDialog(null) },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("＋ 新增分类", color = ToolboxColors.Accent, fontSize = 15.sp)
-                        }
+                    TextButton(
+                        onClick = { openCategoryDialog(null) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("＋ 新增分类", color = ToolboxColors.Accent, fontSize = 15.sp)
                     }
                 }
             }
@@ -260,7 +294,7 @@ fun MemoManageScreen(onBack: () -> Unit) {
                 Spacer(Modifier.height(18.dp))
                 ManageSectionLabel("标签")
                 Text(
-                    text = "长按左边 ≡ 上下拖动可调整标签顺序",
+                    text = "长按 ≡ 拖动排序",
                     style = MaterialTheme.typography.bodySmall,
                     color = ToolboxColors.TextMuted,
                     modifier = Modifier.padding(bottom = 6.dp),
@@ -286,21 +320,25 @@ fun MemoManageScreen(onBack: () -> Unit) {
                 }
             }
             itemsIndexed(orderedTags, key = { _, t -> "tag-${t.id}" }) { _, t ->
-                val dragging = dragTagId == t.id
+                val dragging = dragKey == "tag-${t.id}"
                 val dragHandleModifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .pointerInput(t.id) {
                         detectDragGesturesAfterLongPress(
                             onDragStart = {
-                                dragTagId = t.id
+                                dragKey = "tag-${t.id}"
                                 dragOffsetY = 0f
                             },
                             onDrag = { change, amount ->
                                 change.consume()
-                                onTagDragDelta(t.id, amount.y)
+                                val moved = computeMovedIds("tag", t.id, orderedTags.map { it.id }, amount.y)
+                                if (moved != null) {
+                                    val map = orderedTags.associateBy { it.id }
+                                    orderedTags = moved.mapNotNull { map[it] }
+                                }
                             },
-                            onDragEnd = { finishTagDrag(false) },
-                            onDragCancel = { finishTagDrag(true) },
+                            onDragEnd = { finishDrag("tag", false) },
+                            onDragCancel = { finishDrag("tag", true) },
                         )
                     }
                 TagRow(
@@ -310,7 +348,7 @@ fun MemoManageScreen(onBack: () -> Unit) {
                     modifier = Modifier
                         .zIndex(if (dragging) 1f else 0f)
                         .graphicsLayer { translationY = if (dragging) dragOffsetY else 0f },
-                    onRename = { openTagDialog(t) },
+                    onEdit = { openTagDialog(t) },
                     onDelete = { deleteTagTarget = t },
                 )
             }
@@ -451,13 +489,13 @@ fun MemoManageScreen(onBack: () -> Unit) {
         )
     }
 
-    // ---------- 标签 新增/改名 ----------
+    // ---------- 标签 新增/修改 ----------
     if (showTagDialog) {
         AlertDialog(
             onDismissRequest = { if (!saving) showTagDialog = false },
             containerColor = ToolboxColors.BgPrimary,
             shape = RoundedCornerShape(14.dp),
-            title = { Text(if (tagTarget == null) "新增标签" else "标签改名", color = ToolboxColors.TextPrimary) },
+            title = { Text(if (tagTarget == null) "新增标签" else "修改标签", color = ToolboxColors.TextPrimary) },
             text = {
                 Column {
                     OutlinedTextField(
@@ -493,7 +531,7 @@ fun MemoManageScreen(onBack: () -> Unit) {
                             }
                                 .onSuccess {
                                     showTagDialog = false
-                                    toast.show(if (tagTarget == null) "已新增标签" else "已改名", ToastType.SUCCESS)
+                                    toast.show(if (tagTarget == null) "已新增标签" else "已保存修改", ToastType.SUCCESS)
                                     app.syncManager.pushQuietly()
                                 }
                                 .onFailure { toast.show(it.message ?: "保存失败", ToastType.ERROR) }
@@ -555,12 +593,71 @@ fun MemoManageScreen(onBack: () -> Unit) {
 }
 
 @Composable
+private fun CategoryRow(
+    category: CategoryEntity,
+    dragging: Boolean,
+    dragHandleModifier: Modifier,
+    modifier: Modifier = Modifier,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (dragging) ToolboxColors.AccentLight else ToolboxColors.BgPrimary
+        ),
+        border = BorderStroke(1.dp, if (dragging) ToolboxColors.AccentLine else ToolboxColors.BorderSoft),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 6.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = dragHandleModifier.padding(10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Menu,
+                    contentDescription = "长按拖动排序",
+                    tint = ToolboxColors.TextMuted,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(parseHexColor(category.colorHex)),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = category.name,
+                style = MaterialTheme.typography.bodyLarge,
+                color = ToolboxColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onEdit) {
+                Text("修改", color = ToolboxColors.Accent, fontSize = 14.sp)
+            }
+            TextButton(onClick = onDelete) {
+                Text("删除", color = ToolboxColors.Danger, fontSize = 14.sp)
+            }
+        }
+    }
+}
+
+@Composable
 private fun TagRow(
     tag: TagUsage,
     dragging: Boolean,
     dragHandleModifier: Modifier,
     modifier: Modifier = Modifier,
-    onRename: () -> Unit,
+    onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
     Card(
@@ -602,8 +699,8 @@ private fun TagRow(
                     color = ToolboxColors.TextMuted,
                 )
             }
-            TextButton(onClick = onRename) {
-                Text("改名", color = ToolboxColors.Accent, fontSize = 14.sp)
+            TextButton(onClick = onEdit) {
+                Text("修改", color = ToolboxColors.Accent, fontSize = 14.sp)
             }
             TextButton(onClick = onDelete) {
                 Text("删除", color = ToolboxColors.Danger, fontSize = 14.sp)

@@ -13,7 +13,7 @@ Android 工具类应用（一期 Android，后续计划同步微信小程序）�
 | 构建 | Gradle 8.14（Wrapper）+ Android Gradle Plugin 8.7.3 |
 | SDK | compileSdk / targetSdk 34，minSdk 26（Android 8.0 及以上） |
 | 本地存储 | Room（SQLite）——游客数据存本地，登录后与云端按 `revision` 校验同步 |
-| 网络 | OkHttp（服务端 JSON 接口） |
+| 网络 | HttpURLConnection + org.json（服务端 JSON 接口） |
 | 提醒 | AlarmManager + BroadcastReceiver + NotificationChannel，原生实现 |
 | 开发方式 | 任意编辑器 + Gradle CLI 构建，adb 真机调试 |
 
@@ -70,14 +70,25 @@ Windows 下使用 `gradlew.bat assembleDebug`。
 - 同步：`GET /api/toolbox/sync/state/` 取 `revision`；`GET /api/toolbox/sync/pull/`、`POST /api/toolbox/sync/push/`；双端 `revision` 都变化过时，由用户选择「本地覆盖云端 / 云端覆盖本地 / 稍后」
 - 接口基地址通过构建配置注入，不写死在代码里
 
+## 交互与文案规范
+
+后续开发统一遵守以下几点：
+
+1. **多级页面跳转必须防抖**：所有 `navigate` 一律走 `navigation/NavGuard.kt` 的 `NavHostController.navigateOnce(route)`（同一路由 600ms 内只放行一次，并带 `launchSingleTop`）。原因：Compose 页面在转场/重组完成前点击仍会触发，快速连点两次会压入两个相同页面（表现为要点两次返回才退出）。
+2. **页面文案从简**：不在页面上写解释性/营销式副标题（如"常用小工具，一个入口""记下提醒，不怕忘"），标题即功能名；只保留三类文字——操作必需项（按钮、输入框、字段名）、状态信息（登录态、同步状态、已处理等）、必要的错误/权限提示。操作提示仅在交互不自明时给一行短句（如"长按 ≡ 拖动排序"）。
+3. **列表右滑 = 露出操作按钮**：右滑后停住露出左侧操作按钮，点按钮才执行（参考主流列表滑动操作）；不做整行滑走删除。同一时刻只允许露出一条。
+4. **登录态本地写入即同步，失败要有兜底**：登录后所有本地增删改（备忘保存/删除/已处理/延期、分类与标签增删改与排序）都会调用 `pushQuietly()` 上传；上传失败会持久化「待上传」标记，备忘列表顶部显示未同步提示条并可点击重试，进入列表时也会自动重试一次。
+5. **同步进度按账号记住**：退出登录只清当前会话，不清各账号上次同步成功的 `revision`（见 `SessionStore` 的 `toolbox_sync_rev`）。同一账号重新登录且云端未变化时直接判定为已同步，不弹冲突弹窗。
+6. **头像刷新**：进入「我的」时强制请求一次资料并校验头像（`If-Modified-Since` 条件请求，未变化时服务端返回 304 不重复下载）；首页与「我的」共用同一份缓存。
+
 ## 路线图
 
 - [x] 空工程骨架 + 构建链路
-- [ ] 服务端 `apps/toolbox`（模型 / 接口 / 注册 / token refresh / 同步）
-- [ ] 首页小工具入口
-- [ ] 备忘记录（新增 / 列表 / 编辑 / 删除 / 分类 / 标签）
-- [ ] 提醒（AlarmManager 本地通知 + 权限引导 + 开机重排）
-- [ ] 月历 / 年历 / 近期提醒
-- [ ] 游客模式与登录模式（Room + 云端同步 + 冲突弹窗）
-- [ ] 进阶：自然语言抽取（文本）、拍照识别（OCR）
+- [x] 服务端 `apps/toolbox`（模型 / 接口 / 注册 / token refresh / 同步）
+- [x] 首页小工具入口
+- [x] 备忘记录（新增 / 列表 / 搜索 / 编辑 / 删除 / 分类 / 标签 / 分类与标签排序）
+- [x] 提醒（AlarmManager 本地通知 + 权限引导 + 开机重排 + 通知内已处理/延期 + 同步到系统闹钟）
+- [x] 月历 / 年历 / 近期提醒
+- [x] 游客模式与登录模式（Room + 云端同步 + 冲突弹窗 + 失败重试提示）
+- [x] 进阶：自然语言抽取（文本）、拍照识别（OCR）
 - [ ] 微信小程序端

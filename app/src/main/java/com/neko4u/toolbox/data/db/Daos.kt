@@ -153,6 +153,9 @@ interface CategoryDao {
     @Query("SELECT COALESCE(MAX(sortOrder), 0) FROM category")
     suspend fun maxSortOrder(): Int
 
+    @Query("UPDATE category SET sortOrder = :sortOrder WHERE id = :id")
+    suspend fun setSortOrder(id: Long, sortOrder: Int)
+
     /** 同步用：包含软删墓碑的全部分类。 */
     @Query("SELECT * FROM category ORDER BY sortOrder ASC, id ASC")
     suspend fun allIncludingDeleted(): List<CategoryEntity>

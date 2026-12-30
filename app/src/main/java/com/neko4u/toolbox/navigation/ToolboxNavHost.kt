@@ -56,18 +56,18 @@ fun ToolboxRoot() {
             NavHost(navController = nav, startDestination = "home") {
                 composable("home") {
                     HomeScreen(
-                        onOpenMemo = { nav.navigate("memo") },
-                        onOpenAccount = { nav.navigate("account") },
+                        onOpenMemo = { nav.navigateOnce("memo") },
+                        onOpenAccount = { nav.navigateOnce("account") },
                     )
                 }
                 composable("memo") {
                     MemoListScreen(
                         onBack = { nav.popBackStack() },
-                        onOpenCalendar = { nav.navigate("memo/calendar") },
-                        onOpenUpcoming = { nav.navigate("memo/upcoming") },
-                        onOpenManage = { nav.navigate("memo/manage") },
-                        onNewMemo = { nav.navigate("memo/edit?memoId=-1") },
-                        onOpenMemo = { id -> nav.navigate("memo/edit?memoId=$id") },
+                        onOpenCalendar = { nav.navigateOnce("memo/calendar") },
+                        onOpenUpcoming = { nav.navigateOnce("memo/upcoming") },
+                        onOpenManage = { nav.navigateOnce("memo/manage") },
+                        onNewMemo = { nav.navigateOnce("memo/edit?memoId=-1") },
+                        onOpenMemo = { id -> nav.navigateOnce("memo/edit?memoId=$id") },
                     )
                 }
                 composable(
@@ -85,13 +85,13 @@ fun ToolboxRoot() {
                 composable("memo/calendar") {
                     MemoCalendarScreen(
                         onBack = { nav.popBackStack() },
-                        onOpenMemo = { id -> nav.navigate("memo/edit?memoId=$id") },
+                        onOpenMemo = { id -> nav.navigateOnce("memo/edit?memoId=$id") },
                     )
                 }
                 composable("memo/upcoming") {
                     MemoUpcomingScreen(
                         onBack = { nav.popBackStack() },
-                        onOpenMemo = { id -> nav.navigate("memo/edit?memoId=$id") },
+                        onOpenMemo = { id -> nav.navigateOnce("memo/edit?memoId=$id") },
                     )
                 }
                 composable("memo/manage") {
@@ -100,14 +100,14 @@ fun ToolboxRoot() {
                 composable("account") {
                     AccountScreen(
                         onBack = { nav.popBackStack() },
-                        onLogin = { nav.navigate("login") },
-                        onRegister = { nav.navigate("register") },
+                        onLogin = { nav.navigateOnce("login") },
+                        onRegister = { nav.navigateOnce("register") },
                     )
                 }
                 composable("login") {
                     LoginScreen(
                         onBack = { nav.popBackStack() },
-                        onGoRegister = { nav.navigate("register") },
+                        onGoRegister = { nav.navigateOnce("register") },
                         onDone = { nav.popBackStack("account", inclusive = false) },
                     )
                 }

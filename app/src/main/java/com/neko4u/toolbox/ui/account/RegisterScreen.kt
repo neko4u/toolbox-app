@@ -108,12 +108,6 @@ fun RegisterScreen(onBack: () -> Unit, onDone: () -> Unit) {
             }
         }
         Text("注册", style = MaterialTheme.typography.headlineSmall, color = ToolboxColors.TextPrimary)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "注册成功后自动登录，本地已有的备忘会上传到云端",
-            style = MaterialTheme.typography.bodySmall,
-            color = ToolboxColors.TextSecondary,
-        )
         Spacer(Modifier.height(20.dp))
 
         OutlinedTextField(

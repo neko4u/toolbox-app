@@ -45,7 +45,6 @@ import com.neko4u.toolbox.ui.theme.ToolboxColors
 
 @Composable
 fun HomeScreen(onOpenMemo: () -> Unit, onOpenAccount: () -> Unit) {
-    val toast = LocalToast.current
     val app = LocalContext.current.applicationContext as ToolboxApplication
     val info by app.syncManager.session.info.collectAsStateWithLifecycle()
     Column(
@@ -66,12 +65,6 @@ fun HomeScreen(onOpenMemo: () -> Unit, onOpenAccount: () -> Unit) {
                     style = MaterialTheme.typography.headlineSmall,
                     color = ToolboxColors.TextPrimary,
                 )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "常用小工具，一个入口",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ToolboxColors.TextSecondary,
-                )
             }
             Surface(
                 shape = RoundedCornerShape(99.dp),
@@ -88,6 +81,7 @@ fun HomeScreen(onOpenMemo: () -> Unit, onOpenAccount: () -> Unit) {
                     ) {
                         UserAvatar(
                             avatar = info.avatar,
+                            stamp = info.avatarStamp,
                             modifier = Modifier.size(34.dp),
                             contentDescription = "我的",
                         )
@@ -128,18 +122,9 @@ fun HomeScreen(onOpenMemo: () -> Unit, onOpenAccount: () -> Unit) {
             ToolCard(
                 modifier = Modifier.weight(1f),
                 title = "备忘记录",
-                desc = "记下提醒，不怕忘",
                 icon = Icons.Filled.Edit,
                 enabled = true,
                 onClick = onOpenMemo,
-            )
-            ToolCard(
-                modifier = Modifier.weight(1f),
-                title = "更多工具",
-                desc = "敬请期待",
-                icon = Icons.Filled.Add,
-                enabled = false,
-                onClick = { toast.show("更多工具正在路上", ToastType.INFO) },
             )
         }
 
@@ -165,7 +150,6 @@ fun HomeScreen(onOpenMemo: () -> Unit, onOpenAccount: () -> Unit) {
 private fun ToolCard(
     modifier: Modifier = Modifier,
     title: String,
-    desc: String,
     icon: ImageVector,
     enabled: Boolean,
     onClick: () -> Unit,
@@ -200,12 +184,6 @@ private fun ToolCard(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 color = if (enabled) ToolboxColors.TextPrimary else ToolboxColors.TextSecondary,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = desc,
-                style = MaterialTheme.typography.bodySmall,
-                color = ToolboxColors.TextMuted,
             )
         }
     }

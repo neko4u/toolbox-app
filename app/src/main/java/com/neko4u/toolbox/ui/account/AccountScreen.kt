@@ -77,9 +77,10 @@ fun AccountScreen(onBack: () -> Unit, onLogin: () -> Unit, onRegister: () -> Uni
     var dialogBusy by remember { mutableStateOf(false) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
 
-    // 进入页面（含刚登录成功返回）时自动同步一次
+    // 进入页面（含刚登录成功返回）时先强制刷新一次资料/头像，再自动同步一次
     LaunchedEffect(Unit) {
         if (info.loggedIn) {
+            sync.refreshProfile(forceAvatar = true)
             busy = true
             val msg = sync.syncNow()
             busy = false
@@ -123,13 +124,6 @@ fun AccountScreen(onBack: () -> Unit, onLogin: () -> Unit, onRegister: () -> Uni
                 onLogout = { showLogoutConfirm = true },
             )
         }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = "未登录时所有备忘只保存在本机；登录后保存在云端，并可在多台设备间同步",
-            fontSize = 12.sp,
-            color = ToolboxColors.TextMuted,
-            modifier = Modifier.padding(horizontal = 24.dp),
-        )
     }
 
     conflict?.let { c ->
@@ -217,14 +211,6 @@ private fun GuestCard(onLogin: () -> Unit, onRegister: () -> Unit) {
             }
             Spacer(Modifier.height(14.dp))
             Text("未登录", style = MaterialTheme.typography.titleMedium, color = ToolboxColors.TextPrimary)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "游客模式：备忘只保存在本机\n登录后自动把本地备忘同步到云端",
-                style = MaterialTheme.typography.bodySmall,
-                color = ToolboxColors.TextSecondary,
-                textAlign = TextAlign.Center,
-                lineHeight = 20.sp,
-            )
             Spacer(Modifier.height(22.dp))
             Button(
                 onClick = onLogin,
@@ -268,6 +254,7 @@ private fun ProfileCard(info: com.neko4u.toolbox.data.session.SessionInfo, busy:
             Row(verticalAlignment = Alignment.CenterVertically) {
                 UserAvatar(
                     avatar = info.avatar,
+                    stamp = info.avatarStamp,
                     modifier = Modifier.size(56.dp),
                     contentDescription = "头像",
                 )

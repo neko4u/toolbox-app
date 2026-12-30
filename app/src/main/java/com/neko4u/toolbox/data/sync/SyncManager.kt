@@ -64,13 +64,14 @@ class SyncManager(context: Context, private val repository: ToolboxRepository) {
         refreshProfile()
     }
 
-    /** 刷新用户资料（头像/昵称/uid），复用服务端 /api/user_profile/；失败静默，不影响使用。 */
-    suspend fun refreshProfile() {
+    /** 刷新用户资料（头像/昵称/uid），复用服务端 /api/user_profile/；失败静默，不影响使用。
+     *  forceAvatar=true（进入「我的」时）会推进 avatarStamp，让头像重新校验/下载。 */
+    suspend fun refreshProfile(forceAvatar: Boolean = false): Unit = withContext(Dispatchers.IO) {
         val token = session.token
-        if (token.isEmpty()) return
+        if (token.isEmpty()) return@withContext
         try {
             val p = ToolboxApi.userProfile(token)
-            session.saveProfile(p.uid, p.name, p.avatar)
+            session.saveProfile(p.uid, p.name, p.avatar, forceAvatar)
         } catch (_: Exception) {
             // 网络失败或 token 失效：沿用上一次的资料/默认头像；401 会由 syncNow 统一处理登出
         }
@@ -90,7 +91,7 @@ class SyncManager(context: Context, private val repository: ToolboxRepository) {
             val remote = ToolboxApi.syncState(token)
             val local = session.info.value
             val localCount = repository.countActiveMemos()
-            when {
+            val result = when {
                 remote.revision == 0 ->
                     if (localCount == 0) {
                         session.setRevision(0)
@@ -113,6 +114,8 @@ class SyncManager(context: Context, private val repository: ToolboxRepository) {
                     "本地与云端不一致，请选择同步方向"
                 }
             }
+            if (result != "本地与云端不一致，请选择同步方向") session.clearPendingPush()
+            result
         } catch (e: ApiException) {
             if (e.httpStatus == 409) {
                 _conflict.value = Conflict(
@@ -128,12 +131,19 @@ class SyncManager(context: Context, private val repository: ToolboxRepository) {
         }
     }
 
-    /** 本地保存/删除之后的静默上传。冲突 → 提示去「我的」处理；401 → 退出登录。 */
+    /**
+     * 本地保存/删除之后的静默上传，带失败冗余：
+     *  - 开始时置「待上传」标记（持久化），成功即清除；
+     *  - 409 → 冲突弹窗 + 标记失败原因；401 → 退出登录；
+     *  - 网络/服务器错误 → 保留待上传标记与失败原因，备忘列表顶部会显示「未同步」提示条，点一下重试。
+     */
     fun pushQuietly() {
         if (session.token.isEmpty()) return
+        session.setPendingPush("")
         scope.launch {
             try {
                 pushSnapshot(session.token, session.info.value.lastRevision)
+                session.clearPendingPush()
             } catch (e: ApiException) {
                 when (e.httpStatus) {
                     409 -> {
@@ -142,17 +152,23 @@ class SyncManager(context: Context, private val repository: ToolboxRepository) {
                             repository.countActiveMemos(),
                             -1,
                         )
+                        session.setPendingPush("云端数据有变化，请到「我的」选择同步方向")
                         message("云端数据有变化，请到「我的」里选择同步方向")
                     }
                     401 -> {
                         session.logout()
                         message("登录已过期，请重新登录", true)
                     }
-                    else -> message("同步失败：${e.message}", true)
+                    else -> session.setPendingPush(e.message?.ifBlank { "同步失败" } ?: "同步失败")
                 }
+            } catch (e: Exception) {
+                session.setPendingPush(e.message?.ifBlank { "同步失败" } ?: "同步失败")
             }
         }
     }
+
+    /** 重试上传尚未同步的本地改动（备忘列表顶部提示条点击时调用）。 */
+    fun retryPendingPush() = pushQuietly()
 
     /** 冲突三选一：本地覆盖云端（以云端最新 revision 为基线上传本地全量快照）。 */
     suspend fun localWins(): String = withContext(Dispatchers.IO) {
@@ -161,6 +177,7 @@ class SyncManager(context: Context, private val repository: ToolboxRepository) {
             val remote = ToolboxApi.syncState(session.token)
             pushSnapshot(session.token, remote.revision)
             _conflict.value = null
+            session.clearPendingPush()
             "已把本地数据同步到云端"
         } catch (e: ApiException) {
             handleError(e)
@@ -174,6 +191,7 @@ class SyncManager(context: Context, private val repository: ToolboxRepository) {
         try {
             val n = pullSnapshot(session.token)
             _conflict.value = null
+            session.clearPendingPush()
             "已把云端数据同步到本机（$n 条备忘）"
         } catch (e: ApiException) {
             handleError(e)

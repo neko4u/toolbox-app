@@ -110,12 +110,6 @@ fun LoginScreen(onBack: () -> Unit, onGoRegister: () -> Unit, onDone: () -> Unit
             }
         }
         Text("登录", style = MaterialTheme.typography.headlineSmall, color = ToolboxColors.TextPrimary)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "登录后备忘会保存在云端，本地与云端自动同步",
-            style = MaterialTheme.typography.bodySmall,
-            color = ToolboxColors.TextSecondary,
-        )
         Spacer(Modifier.height(24.dp))
 
         OutlinedTextField(
